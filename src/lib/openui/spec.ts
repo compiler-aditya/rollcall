@@ -347,28 +347,45 @@ export const Plan = defineComponent({
   component: stub,
 });
 
-export const rollcallSpecLibrary = createLibrary({
-  root: "Plan",
-  id: "rollcall@1.0.0",
-  components: [Plan, ...CARD_COMPONENTS, Stop, Expense, ...ANSWER_COMPONENTS, ...REPLY_COMPONENTS],
-  componentGroups: [
-    { name: "Decide", components: ["Poll", "When", "Wheel"] },
-    { name: "Plan", components: ["WhosIn", "Countdown", "BringList", "Todos", "Itinerary", "Stop", "Rides", "Place"] },
-    { name: "Money", components: ["SplitCosts", "Expense", "ChipIn"] },
-    { name: "Share", components: ["Note", "LinkCard", "Question", "CheckIn", "PhotoWall"] },
-    { name: "Answers on open cards", components: ["Vote", "Rsvp", "Claim", "AddItem", "Reply", "Ack", "Pledge"] },
-    {
-      name: "Reply views (a question about the board)",
-      components: ["Say", "WhoIsLeft", "Tally", "Headcount", "Settle", "Unclaimed", "Agenda", "NeedsMe"],
-    },
-  ],
-});
+/**
+ * Built on first use, not when this file loads: createLibrary() calls
+ * crypto.randomUUID(), which Cloudflare Workers forbid at module scope, so
+ * building it eagerly stops the Worker from starting at all.
+ */
+const buildLibrary = () =>
+  createLibrary({
+    root: "Plan",
+    id: "rollcall@1.0.0",
+    components: [Plan, ...CARD_COMPONENTS, Stop, Expense, ...ANSWER_COMPONENTS, ...REPLY_COMPONENTS],
+    componentGroups: [
+      { name: "Decide", components: ["Poll", "When", "Wheel"] },
+      { name: "Plan", components: ["WhosIn", "Countdown", "BringList", "Todos", "Itinerary", "Stop", "Rides", "Place"] },
+      { name: "Money", components: ["SplitCosts", "Expense", "ChipIn"] },
+      { name: "Share", components: ["Note", "LinkCard", "Question", "CheckIn", "PhotoWall"] },
+      { name: "Answers on open cards", components: ["Vote", "Rsvp", "Claim", "AddItem", "Reply", "Ack", "Pledge"] },
+      {
+        name: "Reply views (a question about the board)",
+        components: ["Say", "WhoIsLeft", "Tally", "Headcount", "Settle", "Unclaimed", "Agenda", "NeedsMe"],
+      },
+    ],
+  });
 
-const jsonSchema = rollcallSpecLibrary.toJSONSchema();
+let cached: { library: ReturnType<typeof buildLibrary>; jsonSchema: ReturnType<ReturnType<typeof buildLibrary>["toJSONSchema"]> } | null =
+  null;
+
+/** The Rollcall spec library, built once on first use (see buildLibrary). */
+export function rollcallSpecLibrary() {
+  if (!cached) {
+    const library = buildLibrary();
+    cached = { library, jsonSchema: library.toJSONSchema() };
+  }
+  return cached;
+}
 
 /** A fresh parser for the library. Parsing a half-received answer is fine: it closes what is open. */
 export function createPlanParser() {
-  return createParser(jsonSchema, rollcallSpecLibrary.root);
+  const { library, jsonSchema } = rollcallSpecLibrary();
+  return createParser(jsonSchema, library.root);
 }
 
 const EXAMPLE_PLAN = `User: "Plan dinner Saturday at 7, Thai or pizza"
@@ -397,7 +414,7 @@ money = Settle("c7")`;
  */
 export function rollcallSystemPrompt(): string {
   return generateSystemPrompt({
-    library: rollcallSpecLibrary.toSpec(),
+    library: rollcallSpecLibrary().library.toSpec(),
     promptOptions: {
       editMode: false,
       inlineMode: false,

@@ -112,6 +112,22 @@ export function deltaText(): TransformStream<Uint8Array, Uint8Array> {
 }
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+
+/**
+ * Headers for the streamed answer. `Content-Encoding: identity` matters: by
+ * default the runtime gzips a text response, and gzip holds the words back
+ * until the model has finished, so the cards would all arrive at once
+ * instead of one by one.
+ */
+export function streamHeaders(base: HeadersInit, provider: Provider): Headers {
+  const out = new Headers(base);
+  out.set("content-type", "text/plain; charset=utf-8");
+  out.set("content-encoding", "identity");
+  out.set("cache-control", "no-store, no-transform");
+  out.set("x-rollcall-planner", provider.name);
+  out.set("x-rollcall-model", provider.model);
+  return out;
+}
 const rules = (extra: HeadersInit) =>
   new Response(JSON.stringify({ plan: null, source: "rules" }), { headers: { ...JSON_HEADERS, ...extra } });
 
@@ -172,15 +188,7 @@ export async function plan(request: Request, env: PlannerEnv, headers: HeadersIn
         console.error({ message: "AI planner: provider refused", provider: provider.name, status: upstream.status });
         continue;
       }
-      return new Response(upstream.body.pipeThrough(deltaText()), {
-        headers: {
-          ...headers,
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "no-store, no-transform",
-          "x-rollcall-planner": provider.name,
-          "x-rollcall-model": provider.model,
-        },
-      });
+      return new Response(upstream.body.pipeThrough(deltaText()), { headers: streamHeaders(headers, provider) });
     } catch (error) {
       console.error({ message: "AI planner: provider failed", provider: provider.name, detail: String(error) });
     }

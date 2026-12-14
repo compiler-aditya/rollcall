@@ -5,6 +5,7 @@ import {
   deltaText,
   plan,
   providers,
+  streamHeaders,
 } from "../../../worker/src/plan";
 import { readPlan } from "../openui/codec";
 
@@ -91,6 +92,8 @@ describe("POST /api/plan", () => {
     const res = await plan(request(ask), { NEBIUS_API_KEY: "secret" });
     expect(res.headers.get("content-type")).toContain("text/plain");
     expect(res.headers.get("x-rollcall-planner")).toBe("nebius");
+    // Not compressed, so the words are not held back until the end.
+    expect(res.headers.get("content-encoding")).toBe("identity");
     const program = await res.text();
     expect(program).toBe(PROGRAM);
     expect(readPlan(program).plan.cards.map((c) => c.kind)).toEqual(["poll", "rsvp"]);
@@ -105,6 +108,16 @@ describe("POST /api/plan", () => {
     expect(sent.messages[1].content).toContain("Thai or pizza");
     // The key never appears in what is sent as a message.
     expect(JSON.stringify(sent)).not.toContain("secret");
+  });
+
+  it("sets each streaming header once, even when the caller already set it", () => {
+    const h = streamHeaders(
+      { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "http://localhost:3100" },
+      { name: "nebius", baseURL: NEBIUS_BASE_URL, apiKey: "k", model: "m" },
+    );
+    expect(h.get("cache-control")).toBe("no-store, no-transform");
+    expect(h.get("access-control-allow-origin")).toBe("http://localhost:3100");
+    expect(h.get("content-encoding")).toBe("identity");
   });
 
   it("falls through to the next provider, then to the rules", async () => {
