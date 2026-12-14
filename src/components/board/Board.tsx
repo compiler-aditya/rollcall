@@ -19,10 +19,17 @@ import { PlanView } from "./PlanView";
 import { ShareSheet } from "./ShareSheet";
 import { AddMenu, CardDetailSheet } from "./Sheets";
 
-type DraftState = { plan: PlanDraft; source: "ai" | "rules" | "manual" };
+type DraftState = {
+  plan: PlanDraft;
+  source: "ai" | "rules" | "manual";
+  /** The plan as OpenUI Lang, as the planner wrote it. */
+  program?: string;
+  /** Which service wrote it, when a model did. */
+  provider?: string;
+};
 type View = "board" | "list" | "plan";
 
-const VIEW_KEY = "muster:view";
+const VIEW_KEY = "rollcall:view";
 /** On a phone the list, sorted by what needs you, reads better than a one-column board. */
 const WIDE = "(min-width: 768px)";
 
@@ -311,6 +318,7 @@ export function Board() {
         <DraftSheet
           initial={draft.plan}
           source={draft.source}
+          provider={draft.provider}
           onClose={closeDraft}
           onPosted={(firstId) => {
             setDraft(null);

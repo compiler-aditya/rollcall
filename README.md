@@ -1,10 +1,36 @@
-# Muster
+# Rollcall
 
 **The group chat admin you never have to be.**
 
-Say what your group needs in one sentence. Muster makes the poll, the guest list and the bring list, then chases whoever hasn't answered and posts the result.
+Say what your group needs in one sentence. Rollcall answers with the cards themselves (a poll, a guest list, a bring list, a countdown), then chases whoever hasn't answered and posts the result.
 
-> "Plan dinner Saturday at 7, Thai or pizza" becomes four cards: a poll, who's in, a bring list and a countdown.
+> "Plan dinner Saturday at 7, Thai or pizza" becomes four cards you can tap, not a paragraph to read.
+
+Built for **Burn The Chat**, the OpenUI Buildathon (Application track). Rollcall is the OpenUI rebuild of [Muster](https://github.com/compiler-aditya/muster): the same board, with the planner rewritten so the model answers in **OpenUI Lang** and inference runs on **Nebius Token Factory**.
+
+## How OpenUI and Nebius are used
+
+One sentence goes in. An OpenUI Lang program comes out, streamed, and is drawn as it arrives:
+
+```
+root = Plan("Saturday dinner", [poll, whosIn, bring, clock])
+poll = Poll("Thai or pizza?", ["Thai", "Pizza"], null)
+whosIn = WhosIn("Who's in for Saturday dinner?")
+bring = BringList("What to bring", ["Drinks", "Dessert"])
+clock = Countdown("Saturday dinner", "2026-12-19T19:00:00+05:30", null)
+```
+
+| Piece | What it does | Where |
+|---|---|---|
+| Component library | All 17 kinds of card, plus 7 answers on open cards ("I'm in", "vote tacos"), defined once with `defineComponent` and `createLibrary`. | `src/lib/openui/spec.ts` |
+| System prompt | Generated from that library with `generateSystemPrompt`, so the model can only ask for cards that exist. | `src/lib/openui/spec.ts` |
+| Inference | **Nebius Token Factory** first (`deepseek-ai/DeepSeek-V4.1-Flash-1017` by default), **OpenUI Gateway** second. Both stream; the Worker passes the model's words straight through. | `worker/src/plan.ts` |
+| Streaming parse | The browser parses the half-received program on every chunk with `createParser`. A card appears the moment its line is complete, and the cards still to come show as "writing the next card". | `src/lib/planner/client.ts`, `src/lib/openui/codec.ts` |
+| Rendering | OpenUI's `<Renderer>` draws the plan with Rollcall's own card components, both while it streams and in the preview you check before posting. Edit a field and the preview is re-drawn from the new OpenUI Lang. | `src/lib/openui/library.tsx`, `Composer.tsx`, `DraftSheet.tsx` |
+| One pipeline | The built-in rules planner (used when no key is set) writes its result as OpenUI Lang too, so the same parser and renderer handle both. | `planToOpenUI` in `src/lib/openui/codec.ts` |
+| Safety | The model only writes words. Every card is checked against the app's own schema and a bad one is dropped by itself; ids, votes and people are decided by code, never by the model. | `readPlan` in `src/lib/openui/codec.ts` |
+
+Press **View OpenUI Lang** in the preview to see the exact program behind the cards.
 
 ## What works today
 
@@ -68,22 +94,22 @@ npx wrangler login
 npm run deploy
 ```
 
-The app is one Worker named `muster`. It needs no settings to run. It is live at https://muster.aditya3dev.workers.dev.
+The app is one Worker named `rollcall`, separate from the original Muster deployment. It needs no settings to run.
 
 The very first deploy on a Cloudflare account has to be run by a person in a terminal, because Wrangler asks for the account's workers.dev name. Do not deploy through the dashboard's "import a repository" screen: the Wrangler configuration is in `worker/`, not at the top of the repository.
 
-## Claude (optional)
+## The AI planner (optional)
 
-With no key, a built-in rules planner understands the common requests and answers in the browser. With a Claude API key, Claude reads each sentence instead, which handles looser phrasing and several things said at once.
+With no key, a built-in rules planner understands the common requests and answers in the browser. With a key, a model reads each sentence instead, which handles looser phrasing and several things said at once.
 
-- Locally: add `ANTHROPIC_API_KEY=...` to `worker/.dev.vars`.
-- Deployed: `npx wrangler secret put ANTHROPIC_API_KEY --config worker/wrangler.jsonc`
+- **Nebius Token Factory** (main): add `NEBIUS_API_KEY=...` to `worker/.dev.vars`, or deployed: `npx wrangler secret put NEBIUS_API_KEY --config worker/wrangler.jsonc`. `NEBIUS_MODEL` picks the model.
+- **OpenUI Gateway** (second): `THESYS_API_KEY=...` in the same places. `GATEWAY_MODEL` picks the model.
 
-The model is `claude-opus-5-5` unless `PLANNER_MODEL` says otherwise (`claude-haiku-5-5` is faster and cheaper, which suits voice). When a key is set, the sentence, members' first names, and the titles and options of open cards are sent to Anthropic. Nobody's answers are sent.
+If Nebius refuses or is down, Gateway is tried; if both fail, the rules planner answers. When a key is set, the sentence, members' first names, and the titles and options of open cards are sent to that provider. Nobody's answers are sent.
 
 ## Stack
 
-Next.js (App Router) · React · TypeScript · Tailwind CSS · Anthropic SDK · Zod · Vitest · Cloudflare Workers and Durable Objects
+Next.js (App Router) · React · TypeScript · Tailwind CSS · OpenUI (`@openuidev/lang-core`, `@openuidev/react-lang`) · Nebius Token Factory · Zod · Vitest · Cloudflare Workers and Durable Objects
 
 ## Renaming
 

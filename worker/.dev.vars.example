@@ -5,8 +5,15 @@
 # own storage, for trying the app as a second person.
 ALLOWED_ORIGINS="http://localhost:3000,http://b.localhost:3000"
 
-# Optional: a Claude API key lets Claude read what people type and say.
-# Without it the built-in rules planner does the job. In production set it
-# with: npx wrangler secret put ANTHROPIC_API_KEY --config worker/wrangler.jsonc
-# ANTHROPIC_API_KEY=""
-# PLANNER_MODEL="claude-haiku-5-5"
+# Optional: the AI planner. Without a key the built-in rules planner does the job.
+#
+# Nebius Token Factory is the main planner (https://tokenfactory.nebius.com).
+# In production set it with:
+#   npx wrangler secret put NEBIUS_API_KEY --config worker/wrangler.jsonc
+# NEBIUS_API_KEY=""
+# NEBIUS_MODEL="deepseek-ai/DeepSeek-V4.1-Flash-1017"
+#
+# OpenUI Gateway is used when Nebius is not set up or is down
+# (npx @openuidev/cli@latest generate-api-key).
+# THESYS_API_KEY=""
+# GATEWAY_MODEL="openai/gpt-5"

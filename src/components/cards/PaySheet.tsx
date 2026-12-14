@@ -38,7 +38,7 @@ function QrCode({ value, label }: { value: string; label: string }) {
 }
 
 /**
- * Pay someone in the group by UPI. Muster never moves money: this only hands
+ * Pay someone in the group by UPI. Rollcall never moves money: this only hands
  * the amount and the person's UPI ID to a UPI app, where the payer checks it
  * and confirms. Three ways in, because UPI apps differ in what they accept:
  * open the app from here, scan the code with another phone, or copy the ID.

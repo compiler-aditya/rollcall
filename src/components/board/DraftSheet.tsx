@@ -1,10 +1,13 @@
 "use client";
 
-import { Plus, Trash2, X } from "lucide-react";
+import { Renderer } from "@openuidev/react-lang";
+import { Code2, Plus, Trash2, X } from "lucide-react";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Sheet } from "@/components/ui/Sheet";
 import { BRAND } from "@/lib/brand";
 import { KIND } from "@/lib/kinds";
+import { planToOpenUI } from "@/lib/openui/codec";
+import { rollcallLibrary } from "@/lib/openui/library";
 import { planNames } from "@/lib/plan";
 import { applyDraft, toDraft } from "@/lib/planner/edit";
 import { draftProblem, materialize } from "@/lib/planner/materialize";
@@ -507,16 +510,23 @@ function sendOnShortcut(e: KeyboardEvent<HTMLFormElement>) {
 export function DraftSheet({
   initial,
   source,
+  provider,
   onClose,
   onPosted,
 }: {
   initial: PlanDraft;
   source: "ai" | "rules" | "manual";
+  /** Which service wrote the draft, when a model did. */
+  provider?: string;
   onClose: () => void;
   onPosted: (firstCardId: string) => void;
 }) {
   const { group, me, now, dispatch, newId, toast } = useGroup();
   const [plan, setPlan] = useState(initial);
+  const [showSource, setShowSource] = useState(false);
+  // The plan as it stands, including any edits made here, written as OpenUI Lang.
+  // The preview below is drawn from this text by OpenUI's Renderer.
+  const program = planToOpenUI(plan);
 
   const names = planNames(group);
   const problems = plan.cards.map((d) => draftProblem(d, now));
@@ -558,6 +568,35 @@ export function DraftSheet({
         <p className="mb-3 text-xs text-muted">
           Plan · <b className="text-ink">{plan.plan}</b>
         </p>
+      )}
+      {source !== "manual" && count > 0 && (
+        <section className="mb-4 rounded-2xl border-[1.5px] border-ink/20 bg-sand/50 p-3" aria-label="Preview">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-muted">
+              Preview
+              <span className="ml-1.5 normal-case tracking-normal">
+                {source === "ai"
+                  ? `written by ${provider === "gateway" ? "OpenUI Gateway" : "Nebius"} in OpenUI Lang`
+                  : "written by the built-in planner in OpenUI Lang"}
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowSource((v) => !v)}
+              aria-expanded={showSource}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-cobalt hover:bg-ink/[0.06]"
+            >
+              <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {showSource ? "Hide OpenUI Lang" : "View OpenUI Lang"}
+            </button>
+          </div>
+          <Renderer library={rollcallLibrary} response={program} isStreaming={false} />
+          {showSource && (
+            <pre className="mt-3 max-h-56 overflow-auto rounded-xl border border-ink/20 bg-white p-3 font-mono text-[11px] leading-relaxed">
+              {program}
+            </pre>
+          )}
+        </section>
       )}
       <form id="draft-form" onSubmit={post} onKeyDown={sendOnShortcut} className="space-y-3">
         {plan.cards.map((draft, i) => (

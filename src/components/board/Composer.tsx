@@ -1,11 +1,13 @@
 "use client";
 
 import { ArrowUp, AudioLines, LoaderCircle, Mic, Sparkles, Square } from "lucide-react";
-import { useCallback, useState } from "react";
+import { Renderer } from "@openuidev/react-lang";
+import { useCallback, useMemo, useState } from "react";
 import { BRAND } from "@/lib/brand";
 import { currencyOf } from "@/lib/money";
-import { answersToActions } from "@/lib/planner/answers";
-import { understand } from "@/lib/planner/client";
+import { BoardLookup, rollcallLibrary, type OpenCard } from "@/lib/openui/library";
+import { answersToActions, boardFor } from "@/lib/planner/answers";
+import { understand, type Progress } from "@/lib/planner/client";
 import { materialize } from "@/lib/planner/materialize";
 import type { PlanDraft } from "@/lib/planner/schema";
 import { useGroup } from "@/lib/store";
@@ -39,15 +41,25 @@ export function Composer({
   floating = false,
 }: {
   /** A whole plan (several cards) that was typed opens as a preview first. */
-  onDraft: (draft: { plan: PlanDraft; source: "ai" | "rules" }) => void;
+  onDraft: (draft: { plan: PlanDraft; source: "ai" | "rules"; program?: string; provider?: string }) => void;
   /** A card that was posted straight away. This says which one. */
   onPosted: (cardId: string) => void;
   /** On the board the bar floats with nothing behind it. In the list it sits on a fade. */
   floating?: boolean;
 }) {
-  const { group, me, dispatch, newId, toast } = useGroup();
+  const { group, me, now, dispatch, newId, toast } = useGroup();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  // What the planner has written so far, as OpenUI Lang. Drawn while it is still arriving.
+  const [live, setLive] = useState<Progress | null>(null);
+
+  // Lets an answer chip ("Vote: Tacos") name the open card it is about.
+  const lookup = useMemo(() => {
+    const open = new Map<string, OpenCard>(
+      boardFor(group, now).map((card) => [card.id, { title: card.title, options: card.options }]),
+    );
+    return (cardId: string) => open.get(cardId);
+  }, [group, now]);
 
   /**
    * Act on one sentence and say what happened. Typed plans of several cards
@@ -55,14 +67,15 @@ export function Composer({
    * nobody at the keyboard to press Post. Either way there is an Undo.
    */
   const handle = async (sentence: string, spoken: boolean): Promise<string> => {
-    const result = await understand(sentence, group);
+    const result = await understand(sentence, group, setLive);
+    setLive(null);
     const done = answersToActions(group, me, result.answers, newId);
     done.actions.forEach(dispatch);
     const said = [...done.said];
 
     const drafts = result.plan.cards;
     if (drafts.length > 1 && !spoken) {
-      onDraft({ plan: result.plan, source: result.source });
+      onDraft({ plan: result.plan, source: result.source, program: result.program, provider: result.provider });
       if (said.length) toast(sentences(said));
       return said.length ? `${sentences(said)} Check the ${drafts.length} cards.` : `Check the ${drafts.length} cards.`;
     }
@@ -142,6 +155,26 @@ export function Composer({
               Try &ldquo;I&apos;m in for Saturday&rdquo; or &ldquo;poll: pizza or tacos&rdquo;. Say &ldquo;stop&rdquo; to
               finish.
             </p>
+          </div>
+        ) : live ? (
+          <div
+            className="animate-land mb-2 max-h-[46vh] overflow-y-auto rounded-2xl border-[1.5px] border-ink bg-cream p-3 shadow-hard"
+            role="status"
+            aria-live="polite"
+            aria-label={`${BRAND.name} is writing the cards`}
+          >
+            <p className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-muted">
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              Writing the cards
+              {live.provider && (
+                <span className="rounded-full border border-ink/30 bg-white px-1.5 py-0.5 normal-case tracking-normal">
+                  {live.provider === "nebius" ? "Nebius" : "OpenUI Gateway"} · OpenUI Lang
+                </span>
+              )}
+            </p>
+            <BoardLookup value={lookup}>
+              <Renderer library={rollcallLibrary} response={live.program} isStreaming />
+            </BoardLookup>
           </div>
         ) : (
           <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-2">

@@ -1,7 +1,6 @@
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { describe, expect, it } from "vitest";
 import { answersFromText, answersToActions, boardFor } from "../planner/answers";
-import { assistSchema, planRequestSchema } from "../planner/schema";
+import { planRequestSchema } from "../planner/schema";
 import { reduce, type Action } from "../reducer";
 import { demoGroup } from "../seed";
 import type { BringCard, Group, PollCard, RsvpCard } from "../types";
@@ -107,13 +106,5 @@ describe("what is sent to the model", () => {
     expect(board.every((c) => ["poll", "bring", "todos", "rsvp", "question", "note", "chipin"].includes(c.kind))).toBe(true);
     expect(JSON.stringify(board)).not.toMatch(/votes|responses|pledges|seenBy/);
     expect(planRequestSchema.safeParse({ text: "hi", nowLocal: "Monday", utcOffset: "+05:30", members: ["Sam"], board }).success).toBe(true);
-  });
-
-  it("has a reply shape the Claude API accepts as a structured output", () => {
-    const format = betaZodOutputFormat(assistSchema);
-    expect(format.type).toBe("json_schema");
-    const json = JSON.stringify(format.schema);
-    for (const kind of ["poll", "rides", "chipin", "place", "link"]) expect(json).toContain(`"${kind}"`);
-    expect(json).toContain("add_item");
   });
 });

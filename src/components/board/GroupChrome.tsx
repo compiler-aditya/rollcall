@@ -184,7 +184,7 @@ function HomeGate({ children }: { children: ReactNode }) {
 export function DemoShell({ children }: { children: ReactNode }) {
   return (
     <HomeGate>
-      <GroupProvider seed={demoGroup} storageKey="muster:demo:v1">
+      <GroupProvider seed={demoGroup} storageKey="rollcall:demo:v1">
         <WhenReady fallback={<Bar />}>
           <AppBar />
         </WhenReady>

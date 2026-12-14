@@ -1,9 +1,20 @@
-# Muster: design, workflow and architecture
+# Rollcall: design, workflow and architecture
 
-Muster is a shared planning board for a group of friends, a family, a team or a trip.
-You say what the group needs in one sentence. Muster drafts the right cards (a poll, a guest list, a bring list), you check them, and everyone sees them. Then Muster does the follow-up: it nudges only the people who haven't answered, closes polls on time, sends the day-before reminder and writes a weekly recap.
+Rollcall is a shared planning board for a group of friends, a family, a team or a trip.
+You say what the group needs in one sentence. Rollcall drafts the right cards (a poll, a guest list, a bring list), you check them, and everyone sees them. Then Rollcall does the follow-up: it nudges only the people who haven't answered, closes polls on time, sends the day-before reminder and writes a weekly recap.
 
 This document covers the product workflow, the design system, how the code is built today, and the plan for real multi-user groups.
+
+## 0. How a sentence becomes cards (OpenUI)
+
+Every planner speaks OpenUI Lang, and one pipeline draws it.
+
+1. **The library** (`src/lib/openui/spec.ts`) defines every card and every answer once. The Worker turns it into the system prompt; the browser parses with it.
+2. **The Worker** (`worker/src/plan.ts`) sends the sentence to Nebius Token Factory (then OpenUI Gateway if that fails) and streams the model's OpenUI Lang straight back. With no key it answers "use the rules".
+3. **The browser** (`src/lib/planner/client.ts`) re-parses the half-received program on every chunk. `readPlan` returns the cards whose lines are complete and counts the ones still to come.
+4. **The Renderer** (`src/lib/openui/library.tsx`) draws those cards in Rollcall's own style while the stream is still open, and again in the preview before posting.
+5. **The rules planner** runs in the browser when there is no model. Its result is written out as OpenUI Lang (`planToOpenUI`), so steps 3 and 4 are the same for both.
+6. **Code decides what must be true.** A draft only holds words. `materialize.ts` gives cards their ids and members, and `answers.ts` checks every answer against the real board.
 
 ## 1. Product workflow
 
@@ -12,10 +23,10 @@ This document covers the product workflow, the design system, how the code is bu
 | Day | Who | What happens |
 |---|---|---|
 | Mon | You | One sentence: "Plan dinner Saturday at 7, Thai or pizza." Four cards are drafted, you check them and tap Post. |
-| Tue | Muster | **Nudge.** Two people haven't voted. Only they get an email. |
-| Thu | Muster | **Result.** The poll closes at its deadline. Everyone hears "Thai wins, 4 to 2". A tie becomes a wheel. |
-| Fri | Muster | **Reminder.** "Saturday at 7", plus what is still unclaimed on the bring list. |
-| Sun | Muster | **Recap.** Up to five lines: what was decided, what's next, who still owes an answer. |
+| Tue | Rollcall | **Nudge.** Two people haven't voted. Only they get an email. |
+| Thu | Rollcall | **Result.** The poll closes at its deadline. Everyone hears "Thai wins, 4 to 2". A tie becomes a wheel. |
+| Fri | Rollcall | **Reminder.** "Saturday at 7", plus what is still unclaimed on the bring list. |
+| Sun | Rollcall | **Recap.** Up to five lines: what was decided, what's next, who still owes an answer. |
 
 ### The board
 
@@ -42,7 +53,7 @@ That is the **list view**, which phones always get. On wider screens the default
 | Plan | Bring list | Claim an item, or add one. |
 | Plan | To-dos | Claim and tick off tasks. |
 | Plan | Itinerary | A timed schedule. |
-| Plan | Split costs | Add what you paid. Muster works out who pays whom. |
+| Plan | Split costs | Add what you paid. Rollcall works out who pays whom. |
 | Plan | Chip in | Say how much you're putting toward a goal. |
 | Plan | Rides | Drivers offer seats. Everyone else takes one. |
 | Plan | Place | Where to meet. Opens in a maps app. |
@@ -177,7 +188,7 @@ Both load after mount, because the saved group, the link and the clock only exis
 
 ## 4. Shared groups
 
-Built and live at https://muster.aditya3dev.workers.dev, deployed as part of the one Worker (`npm run deploy`).
+Deployed as part of the one Worker (`npm run deploy`).
 
 ### One Worker for everything
 

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
   // The whole app: the web pages as static files, plus the API behind them.
-  "name": "muster",
+  "name": "rollcall",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   // The AI SDK needs a few Node.js built-ins.

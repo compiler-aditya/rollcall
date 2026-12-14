@@ -21,11 +21,11 @@ interface Seat {
   joinAs?: string;
 }
 
-const GROUPS = "muster:groups";
-const NAME = "muster:name";
-const DEMO = "muster:demo";
-const CHANGED = "muster:groups-changed";
-const seatKey = (id: string) => `muster:seat:${id}`;
+const GROUPS = "rollcall:groups";
+const NAME = "rollcall:name";
+const DEMO = "rollcall:demo";
+const CHANGED = "rollcall:groups-changed";
+const seatKey = (id: string) => `rollcall:seat:${id}`;
 
 export const groupHref = (id: string) => `/g#${id}`;
 

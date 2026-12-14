@@ -2,7 +2,8 @@ import { API_URL } from "../api";
 import type { Group } from "../types";
 import { answersFromText, boardFor } from "./answers";
 import { planFromText } from "./rules";
-import type { Answer, PlanDraft, PlanRequest, PlanResponse } from "./schema";
+import { planToOpenUI, readPlan, unfence } from "../openui/codec";
+import type { Answer, PlanDraft, PlanRequest } from "./schema";
 
 function utcOffset(date: Date): string {
   const minutes = -date.getTimezoneOffset();
@@ -17,15 +18,37 @@ export interface Understood {
   /** Things to do on cards that already exist. */
   answers: Answer[];
   source: "ai" | "rules";
+  /** The same result as an OpenUI Lang program: what the model wrote, or the rules planner's result written out. */
+  program: string;
+  /** Which service wrote it ("nebius" or "gateway"), when a model did. */
+  provider?: string;
+  model?: string;
+}
+
+/** What has arrived so far while a model is still writing. */
+export interface Progress {
+  /** The OpenUI Lang received so far. */
+  program: string;
+  /** Cards whose lines are complete. */
+  plan: PlanDraft;
+  /** Cards the first line promised that have not arrived yet. */
+  pending: number;
+  provider: string | null;
 }
 
 /**
  * Work out what a sentence means for this group: new cards, answers on
- * existing cards, or both. Asks the server's AI first and falls back to the
- * rules in the browser, where the user's own clock and timezone are right
+ * existing cards, or both. Asks the server's AI first, which streams its
+ * answer as OpenUI Lang: `onProgress` is called as each card's line arrives,
+ * so the cards can be drawn while the model is still writing. Falls back to
+ * the rules in the browser, where the user's own clock and timezone are right
  * there. It never throws.
  */
-export async function understand(text: string, group: Group): Promise<Understood> {
+export async function understand(
+  text: string,
+  group: Group,
+  onProgress?: (progress: Progress) => void,
+): Promise<Understood> {
   const sentence = text.slice(0, 400);
   const date = new Date();
   const members = group.members.map((m) => m.short);
@@ -52,11 +75,34 @@ export async function understand(text: string, group: Group): Promise<Understood
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
-    if (res.ok) {
-      const data = (await res.json()) as PlanResponse;
-      const answers = data.answers ?? [];
-      if (data.plan && (data.plan.cards.length > 0 || answers.length > 0)) {
-        return { plan: data.plan, answers, source: "ai" };
+    const type = res.headers.get("content-type") ?? "";
+    if (res.ok && type.startsWith("text/plain") && res.body) {
+      // A model is answering in OpenUI Lang. Read it as it arrives.
+      const provider = res.headers.get("x-rollcall-planner");
+      const model = res.headers.get("x-rollcall-model") ?? undefined;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let program = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        program += decoder.decode(value, { stream: true });
+        if (onProgress) {
+          const soFar = readPlan(program);
+          if (soFar.ok) onProgress({ program, plan: soFar.plan, pending: soFar.pending, provider });
+        }
+      }
+      program += decoder.decode();
+      const read = readPlan(program);
+      if (read.ok && (read.plan.cards.length > 0 || read.answers.length > 0)) {
+        return {
+          plan: read.plan,
+          answers: read.answers,
+          source: "ai",
+          program: unfence(program),
+          provider: provider ?? undefined,
+          model,
+        };
       }
     }
   } catch {
@@ -65,6 +111,10 @@ export async function understand(text: string, group: Group): Promise<Understood
 
   // Without AI, an answer is only taken when it is clear which card was meant.
   const answers = answersFromText(sentence, group, date.getTime());
-  if (answers.length > 0) return { plan: { plan: null, cards: [] }, answers, source: "rules" };
-  return { plan: planFromText(sentence, { now: date.getTime(), members }), answers: [], source: "rules" };
+  const plan: PlanDraft =
+    answers.length > 0 ? { plan: null, cards: [] } : planFromText(sentence, { now: date.getTime(), members });
+  // The rules planner's result goes through the same OpenUI Lang pipeline as a model's.
+  const program = planToOpenUI(plan, answers);
+  onProgress?.({ program, plan, pending: 0, provider: null });
+  return { plan, answers, source: "rules", program };
 }

@@ -17,7 +17,7 @@ function Stat({ icon: Icon, value, label }: { icon: typeof Zap; value: number; l
   );
 }
 
-/** "What Muster did": the automations' record, plus buttons to run them now. */
+/** "What Rollcall did": the automations' record, plus buttons to run them now. */
 export function LogView() {
   const { group, now, runChase, runRecap, toast, links } = useGroup();
   const stats = logStats(group.log, now);

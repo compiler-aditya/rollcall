@@ -5,7 +5,7 @@ import { fmtDate, fmtTime, listNames } from "./time";
 import type { Card, Group, Member, MemberId } from "./types";
 
 /**
- * Messages for the group chat. Muster has no way to reach people by itself
+ * Messages for the group chat. Rollcall has no way to reach people by itself
  * (no accounts, no email), so the chat is how anyone finds out a card needs
  * them. Each message is a line or two that makes sense on its own, followed
  * by a link that opens straight on the card.

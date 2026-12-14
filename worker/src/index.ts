@@ -9,7 +9,7 @@ export { GroupRoom } from "./group-room";
  *
  *   POST /api/groups          start a group, returns its secret id
  *   GET  /api/groups/:id/ws   open a live connection to a group
- *   POST /api/plan            draft cards from a sentence (AI, optional)
+ *   POST /api/plan            draft cards from a sentence, streamed as OpenUI Lang (AI, optional)
  *
  * There are no accounts. Knowing a group's id is what lets you in, so ids are
  * long, random and never listed anywhere.
@@ -92,8 +92,12 @@ export default {
       // The model costs money per call, so this is limited more tightly.
       const { success } = await env.PLAN_LIMIT.limit({ key: who });
       if (!success) return json({ plan: null, source: "rules" });
-      const result = await plan(request, env as Env & PlannerEnv);
-      return json(result, "error" in result ? 400 : 200);
+      // Streams OpenUI Lang as the model writes it, or answers JSON when there is no AI.
+      return plan(request, env as Env & PlannerEnv, {
+        ...headers,
+        // Lets the page read which planner answered when it runs on another port in development.
+        "Access-Control-Expose-Headers": "x-rollcall-planner, x-rollcall-model",
+      });
     }
 
     const match = /^\/api\/groups\/([^/]+)\/ws$/.exec(url.pathname);
