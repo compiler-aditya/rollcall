@@ -62,7 +62,20 @@ export const COMPONENT_OF: Record<Draft["kind"], string> = {
   question: "Question",
   checkin: "CheckIn",
   photos: "PhotoWall",
+  bill: "Bill",
 };
+
+/** What members already said in a pasted chat, from a card's Said entries. */
+function saidOf(value: unknown): Array<{ who: string; answer: string; quote: string }> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value
+    .filter(isElement)
+    .filter((s) => s.typeName === "Said")
+    .map((s) => ({ who: text(s.props.who, 40), answer: text(s.props.answer, 120), quote: text(s.props.quote, 240) }))
+    .filter((s) => s.who && s.answer)
+    .slice(0, 24);
+  return out.length ? out : undefined;
+}
 
 /** One parsed card element as a draft, or null if it does not hold up. */
 function toDraft(el: Element): Draft | null {
@@ -71,25 +84,25 @@ function toDraft(el: Element): Draft | null {
   let candidate: unknown;
   switch (el.typeName) {
     case "Poll":
-      candidate = { kind: "poll", title, options: list(p.options), closesAt: textOrNull(p.closesAt, 40) };
+      candidate = { kind: "poll", title, options: list(p.options), closesAt: textOrNull(p.closesAt, 40), said: saidOf(p.said) };
       break;
     case "When":
-      candidate = { kind: "when", title, slots: list(p.slots), closesAt: textOrNull(p.closesAt, 40) };
+      candidate = { kind: "when", title, slots: list(p.slots), closesAt: textOrNull(p.closesAt, 40), said: saidOf(p.said) };
       break;
     case "Wheel":
       candidate = { kind: "wheel", title, source: p.source, names: list(p.names) };
       break;
     case "WhosIn":
-      candidate = { kind: "rsvp", title };
+      candidate = { kind: "rsvp", title, said: saidOf(p.said) };
       break;
     case "Countdown":
       candidate = { kind: "countdown", title, at: text(p.at, 40), label: textOrNull(p.label, 40) };
       break;
     case "BringList":
-      candidate = { kind: "bring", title, items: list(p.items) };
+      candidate = { kind: "bring", title, items: list(p.items), said: saidOf(p.said) };
       break;
     case "Todos":
-      candidate = { kind: "todos", title, items: list(p.items) };
+      candidate = { kind: "todos", title, items: list(p.items), said: saidOf(p.said) };
       break;
     case "Itinerary":
       candidate = {
@@ -118,11 +131,26 @@ function toDraft(el: Element): Draft | null {
       };
       break;
     case "ChipIn":
-      candidate = { kind: "chipin", title, goal: num(p.goal) };
+      candidate = { kind: "chipin", title, goal: num(p.goal), said: saidOf(p.said) };
       break;
     case "Rides":
-      candidate = { kind: "rides", title };
+      candidate = { kind: "rides", title, said: saidOf(p.said) };
       break;
+    case "Bill": {
+      const items = (Array.isArray(p.items) ? p.items : [])
+        .filter(isElement)
+        .map((l) => ({ label: text(l.props.label, 80), amount: num(l.props.amount) }))
+        .filter((l) => l.label && Number.isFinite(l.amount))
+        .slice(0, 60);
+      // Models read printed numbers better than they add them up: with a printed
+      // total, tax and tip are whatever the total has on top of the items.
+      const subtotal = items.reduce((sum, l) => sum + Math.round(l.amount * 100), 0);
+      const total = num(p.total);
+      const fromTotal = Number.isFinite(total) && Math.round(total * 100) >= subtotal ? (Math.round(total * 100) - subtotal) / 100 : NaN;
+      const extra = Number.isFinite(fromTotal) ? fromTotal : Number.isFinite(num(p.extra)) ? num(p.extra) : 0;
+      candidate = { kind: "bill", title, items, extra, paidBy: textOrNull(p.paidBy, 40), place: textOrNull(p.place, 120) };
+      break;
+    }
     case "Place":
       candidate = { kind: "place", title, address: text(p.address, 160), note: textOrNull(p.note, 200) };
       break;
@@ -133,7 +161,7 @@ function toDraft(el: Element): Draft | null {
       candidate = { kind: "note", title, body: text(p.body, 400) };
       break;
     case "Question":
-      candidate = { kind: "question", title };
+      candidate = { kind: "question", title, said: saidOf(p.said) };
       break;
     case "CheckIn":
       candidate = { kind: "checkin", title, days: Math.round(num(p.days)) };
@@ -247,6 +275,12 @@ function toAnswer(el: Element): Answer | null {
       });
     case "SetUpi":
       return parsed({ do: "upi", upi: text(p.upi, 120) });
+    case "HadItem":
+      candidate = { do: "had", cardId, itemId: text(p.itemId, 60) };
+      break;
+    case "PaidBill":
+      candidate = { do: "paid_bill", cardId };
+      break;
     default:
       return null;
   }
@@ -287,6 +321,9 @@ function toReply(el: Element): ReplyBlock | null {
       break;
     case "NeedsMe":
       candidate = { view: "needs_me" };
+      break;
+    case "CatchUp":
+      candidate = { view: "catch_up" };
       break;
     default:
       return null;
@@ -371,26 +408,29 @@ export function readPlan(program: string): ReadPlan {
 const q = (value: string) => JSON.stringify(value);
 const qn = (value: string | null | undefined) => (value == null || value === "" ? "null" : q(value));
 const arr = (values: string[]) => `[${values.map(q).join(", ")}]`;
+/** A card's chat suggestions as a trailing argument, or nothing when there are none. */
+const saidArg = (said: Array<{ who: string; answer: string; quote: string }> | undefined) =>
+  said?.length ? `, [${said.map((s) => `Said(${q(s.who)}, ${q(s.answer)}, ${q(s.quote)})`).join(", ")}]` : "";
 
 /** One card as an OpenUI Lang component call. */
 export function draftToOpenUI(d: Draft): string {
   switch (d.kind) {
     case "poll":
-      return `Poll(${q(d.title)}, ${arr(d.options)}, ${qn(d.closesAt)})`;
+      return `Poll(${q(d.title)}, ${arr(d.options)}, ${qn(d.closesAt)}${saidArg(d.said)})`;
     case "when":
-      return `When(${q(d.title)}, ${arr(d.slots)}, ${qn(d.closesAt)})`;
+      return `When(${q(d.title)}, ${arr(d.slots)}, ${qn(d.closesAt)}${saidArg(d.said)})`;
     case "wheel":
       return d.source === "custom"
         ? `Wheel(${q(d.title)}, "custom", ${arr(d.names)})`
         : `Wheel(${q(d.title)}, ${q(d.source)})`;
     case "rsvp":
-      return `WhosIn(${q(d.title)})`;
+      return `WhosIn(${q(d.title)}${saidArg(d.said)})`;
     case "countdown":
       return `Countdown(${q(d.title)}, ${q(d.at)}, ${qn(d.label)})`;
     case "bring":
-      return `BringList(${q(d.title)}, ${arr(d.items)})`;
+      return `BringList(${q(d.title)}, ${arr(d.items)}${saidArg(d.said)})`;
     case "todos":
-      return `Todos(${q(d.title)}, ${arr(d.items)})`;
+      return `Todos(${q(d.title)}, ${arr(d.items)}${saidArg(d.said)})`;
     case "itinerary":
       return `Itinerary(${q(d.title)}, [${d.stops.map((s) => `Stop(${q(s.time)}, ${q(s.label)})`).join(", ")}])`;
     case "split":
@@ -398,9 +438,11 @@ export function draftToOpenUI(d: Draft): string {
         .map((e) => `Expense(${q(e.label)}, ${e.amount}, ${qn(e.paidBy)})`)
         .join(", ")}])`;
     case "chipin":
-      return `ChipIn(${q(d.title)}, ${d.goal})`;
+      return `ChipIn(${q(d.title)}, ${d.goal}${saidArg(d.said)})`;
     case "rides":
-      return `Rides(${q(d.title)})`;
+      return `Rides(${q(d.title)}${saidArg(d.said)})`;
+    case "bill":
+      return `Bill(${q(d.title)}, [${d.items.map((i) => `BillLine(${q(i.label)}, ${i.amount})`).join(", ")}], ${d.extra}, ${qn(d.paidBy)}, ${qn(d.place)})`;
     case "place":
       return `Place(${q(d.title)}, ${q(d.address)}, ${qn(d.note)})`;
     case "link":
@@ -408,7 +450,7 @@ export function draftToOpenUI(d: Draft): string {
     case "note":
       return `Note(${q(d.title)}, ${q(d.body)})`;
     case "question":
-      return `Question(${q(d.title)})`;
+      return `Question(${q(d.title)}${saidArg(d.said)})`;
     case "checkin":
       return `CheckIn(${q(d.title)}, ${d.days})`;
     case "photos":
@@ -480,6 +522,10 @@ function answerToOpenUI(a: Answer): string {
       return `SetLook(${qn(a.bg)}, ${qn(a.pattern)}, ${qn(a.cards)})`;
     case "upi":
       return `SetUpi(${q(a.upi)})`;
+    case "had":
+      return `HadItem(${q(a.cardId)}, ${q(a.itemId)})`;
+    case "paid_bill":
+      return `PaidBill(${q(a.cardId)})`;
   }
 }
 
@@ -501,6 +547,8 @@ function replyToOpenUI(r: ReplyBlock): string {
       return `Agenda(${qn(r.plan)})`;
     case "needs_me":
       return "NeedsMe()";
+    case "catch_up":
+      return "CatchUp()";
   }
 }
 

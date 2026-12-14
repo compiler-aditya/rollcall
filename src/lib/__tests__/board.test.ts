@@ -73,7 +73,9 @@ describe("selectors", () => {
       "c-place",
       "c-link",
     ]);
-    expect(s.needsYou).toHaveLength(9);
+    // The bill needs you until you tap what you had.
+    expect(s.needsYou).toHaveLength(10);
+    expect(s.needsYou.map((c) => c.id)).toContain("c-bill");
   });
 
   it("settles a split with the fewest obvious payments", () => {

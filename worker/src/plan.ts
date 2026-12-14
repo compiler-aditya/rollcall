@@ -1,5 +1,5 @@
-import { planRequestSchema } from "../../src/lib/planner/schema";
-import { rollcallSystemPrompt } from "../../src/lib/openui/spec";
+import { importRequestSchema, planRequestSchema, receiptRequestSchema } from "../../src/lib/planner/schema";
+import { importSystemPrompt, receiptSystemPrompt, rollcallSystemPrompt } from "../../src/lib/openui/spec";
 
 /**
  * The AI planner: one sentence in, an OpenUI Lang program out, streamed.
@@ -28,6 +28,8 @@ export interface PlannerEnv {
   NEBIUS_API_KEY?: string;
   /** Which Nebius model plans. */
   NEBIUS_MODEL?: string;
+  /** Which Nebius model reads photos of bills. It has to see images. */
+  NEBIUS_VISION_MODEL?: string;
   /** An OpenUI Gateway key. Used when Nebius is not set up or is down. */
   THESYS_API_KEY?: string;
   /** Which Gateway model plans. */
@@ -38,6 +40,8 @@ export interface PlannerEnv {
 
 export const NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1";
 export const DEFAULT_NEBIUS_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+export const DEFAULT_NEBIUS_VISION_MODEL = "google/gemma-3-27b-it";
+export const FALLBACK_NEBIUS_VISION_MODEL = "nvidia/Nemotron-3.5-Super-VL";
 export const GATEWAY_BASE_URL = "https://api.thesys.dev/v1";
 export const DEFAULT_GATEWAY_MODEL = "openai/gpt-5";
 
@@ -49,8 +53,8 @@ export interface Provider {
   model: string;
 }
 
-/** The providers to try, in order. Empty means "no AI here". */
-export function providers(env: PlannerEnv): Provider[] {
+/** The providers to try, in order. Empty means "no AI here". `vision` picks models that can see images. */
+export function providers(env: PlannerEnv, vision = false): Provider[] {
   if (env.PLANNER === "rules") return [];
   const list: Provider[] = [];
   const nebius = env.NEBIUS_API_KEY?.trim();
@@ -59,8 +63,14 @@ export function providers(env: PlannerEnv): Provider[] {
       name: "nebius",
       baseURL: NEBIUS_BASE_URL,
       apiKey: nebius,
-      model: env.NEBIUS_MODEL?.trim() || DEFAULT_NEBIUS_MODEL,
+      model: vision
+        ? env.NEBIUS_VISION_MODEL?.trim() || DEFAULT_NEBIUS_VISION_MODEL
+        : env.NEBIUS_MODEL?.trim() || DEFAULT_NEBIUS_MODEL,
     });
+  }
+  // A second Nebius vision model, in case the first is busy or down.
+  if (nebius && vision && !env.NEBIUS_VISION_MODEL?.trim()) {
+    list.push({ name: "nebius", baseURL: NEBIUS_BASE_URL, apiKey: nebius, model: FALLBACK_NEBIUS_VISION_MODEL });
   }
   const gateway = env.THESYS_API_KEY?.trim();
   if (gateway) {
@@ -131,30 +141,63 @@ export function streamHeaders(base: HeadersInit, provider: Provider): Headers {
 const rules = (extra: HeadersInit) =>
   new Response(JSON.stringify({ plan: null, source: "rules" }), { headers: { ...JSON_HEADERS, ...extra } });
 
-export async function plan(request: Request, env: PlannerEnv, headers: HeadersInit = {}): Promise<Response> {
+const problem = (error: string, status: number, extra: HeadersInit) =>
+  new Response(JSON.stringify({ error }), { status, headers: { ...JSON_HEADERS, ...extra } });
+
+/** The request body as JSON, or null if it is too long or not JSON. */
+async function readJson(request: Request, max: number): Promise<{ body: unknown } | { tooLong: true }> {
   const text = await request.text();
-  if (text.length > 20_000) {
-    return new Response(JSON.stringify({ error: "Too long" }), { status: 400, headers: { ...JSON_HEADERS, ...headers } });
-  }
-  let body: unknown = null;
+  if (text.length > max) return { tooLong: true };
   try {
-    body = JSON.parse(text);
+    return { body: JSON.parse(text) };
   } catch {
-    // Handled by the schema check below.
+    return { body: null };
   }
-  const parsed = planRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return new Response(JSON.stringify({ error: "Send { text, nowLocal, utcOffset, members }." }), {
-      status: 400,
-      headers: { ...JSON_HEADERS, ...headers },
-    });
+}
+
+type Message = { role: "system" | "user"; content: string | Array<Record<string, unknown>> };
+
+/**
+ * Ask each provider in turn and stream the first one that answers, as plain
+ * OpenUI Lang. Null when none could, so the caller decides what that means.
+ */
+async function streamFirst(
+  chain: Provider[],
+  messages: Message[],
+  options: { maxTokens: number; timeoutMs: number; label: string },
+  headers: HeadersInit,
+): Promise<Response | null> {
+  for (const provider of chain) {
+    try {
+      const upstream = await fetch(`${provider.baseURL}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
+        body: JSON.stringify({ model: provider.model, messages, stream: true, temperature: 0.2, max_tokens: options.maxTokens }),
+        signal: AbortSignal.timeout(options.timeoutMs),
+      });
+      if (!upstream.ok || !upstream.body) {
+        console.error({ message: `${options.label}: provider refused`, provider: provider.name, status: upstream.status });
+        continue;
+      }
+      return new Response(upstream.body.pipeThrough(deltaText()), { headers: streamHeaders(headers, provider) });
+    } catch (error) {
+      console.error({ message: `${options.label}: provider failed`, provider: provider.name, detail: String(error) });
+    }
   }
+  return null;
+}
+
+export async function plan(request: Request, env: PlannerEnv, headers: HeadersInit = {}): Promise<Response> {
+  const read = await readJson(request, 20_000);
+  if ("tooLong" in read) return problem("Too long", 400, headers);
+  const parsed = planRequestSchema.safeParse(read.body);
+  if (!parsed.success) return problem("Send { text, nowLocal, utcOffset, members }.", 400, headers);
   const { text: sentence, members, nowLocal, utcOffset, board, currency, plans } = parsed.data;
 
   const chain = providers(env);
   if (chain.length === 0) return rules(headers);
 
-  const messages = [
+  const messages: Message[] = [
     { role: "system", content: rollcallSystemPrompt() },
     {
       role: "user",
@@ -169,31 +212,74 @@ export async function plan(request: Request, env: PlannerEnv, headers: HeadersIn
     },
   ];
 
-  for (const provider of chain) {
-    try {
-      const upstream = await fetch(`${provider.baseURL}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
-        body: JSON.stringify({
-          model: provider.model,
-          messages,
-          stream: true,
-          // A short, well-defined job, and the speaker is waiting.
-          temperature: 0.2,
-          max_tokens: 1200,
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (!upstream.ok || !upstream.body) {
-        console.error({ message: "AI planner: provider refused", provider: provider.name, status: upstream.status });
-        continue;
-      }
-      return new Response(upstream.body.pipeThrough(deltaText()), { headers: streamHeaders(headers, provider) });
-    } catch (error) {
-      console.error({ message: "AI planner: provider failed", provider: provider.name, detail: String(error) });
-    }
-  }
-
+  // A short, well-defined job, and the speaker is waiting.
+  const streamed = await streamFirst(chain, messages, { maxTokens: 1200, timeoutMs: 25_000, label: "AI planner" }, headers);
   // Whatever went wrong, the browser's own planner still works.
-  return rules(headers);
+  return streamed ?? rules(headers);
+}
+
+/**
+ * A pasted group chat in, a board out: POST /api/import. The model drafts the
+ * cards the chat was trying to sort out, with what each person said attached
+ * as a quoted suggestion. There is no rules fallback: reading a chat needs AI.
+ */
+export async function importChat(request: Request, env: PlannerEnv, headers: HeadersInit = {}): Promise<Response> {
+  const read = await readJson(request, 40_000);
+  if ("tooLong" in read) return problem("That chat is too long. Paste the last few days of it.", 413, headers);
+  const parsed = importRequestSchema.safeParse(read.body);
+  if (!parsed.success) return problem("Paste a bit more of the chat.", 400, headers);
+  const { chat, members, nowLocal, utcOffset, currency } = parsed.data;
+
+  const chain = providers(env);
+  if (chain.length === 0) return problem("Reading a chat needs the AI planner, which isn't set up here.", 503, headers);
+
+  const messages: Message[] = [
+    { role: "system", content: importSystemPrompt() },
+    {
+      role: "user",
+      content: [
+        `Now: ${nowLocal} (UTC offset ${utcOffset}).`,
+        `Members: ${members.join(", ") || "unknown"}.`,
+        `Money: every amount is a plain number in ${currency ?? "USD"}.`,
+        "Chat:",
+        '"""',
+        chat,
+        '"""',
+      ].join("\n"),
+    },
+  ];
+  const streamed = await streamFirst(chain, messages, { maxTokens: 2500, timeoutMs: 45_000, label: "Chat import" }, headers);
+  return streamed ?? problem("Couldn't read the chat right now. Try again in a moment.", 502, headers);
+}
+
+/**
+ * A photo of a bill in, one Bill card out: POST /api/receipt. A vision model on
+ * Nebius reads every line; the browser checks the numbers and lets people fix
+ * any before it is posted.
+ */
+export async function readReceipt(request: Request, env: PlannerEnv, headers: HeadersInit = {}): Promise<Response> {
+  const read = await readJson(request, 3_200_000);
+  if ("tooLong" in read) return problem("That photo is too big.", 413, headers);
+  const parsed = receiptRequestSchema.safeParse(read.body);
+  if (!parsed.success) return problem("Send a JPEG, PNG or WebP photo.", 400, headers);
+  const { image, members, currency } = parsed.data;
+
+  const chain = providers(env, true);
+  if (chain.length === 0) return problem("Reading a bill needs the AI planner, which isn't set up here.", 503, headers);
+
+  const messages: Message[] = [
+    { role: "system", content: receiptSystemPrompt() },
+    {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: [`Members: ${members.join(", ") || "unknown"}.`, `Money: amounts are plain numbers in ${currency ?? "USD"}.`, "Here is the bill:"].join("\n"),
+        },
+        { type: "image_url", image_url: { url: image } },
+      ],
+    },
+  ];
+  const streamed = await streamFirst(chain, messages, { maxTokens: 2000, timeoutMs: 60_000, label: "Bill reader" }, headers);
+  return streamed ?? problem("Couldn't read the bill right now. Try again in a moment.", 502, headers);
 }

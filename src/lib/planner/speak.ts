@@ -1,6 +1,7 @@
 import { money } from "../money";
 import { planSummaries } from "../plan";
 import {
+  billSummary,
   isAnswerable,
   isDone,
   nameOf,
@@ -10,6 +11,7 @@ import {
   waitingOn,
   whenTally,
 } from "../selectors";
+import { changesSince } from "../catchup";
 import type { Card, Group, MemberId } from "../types";
 import type { ReplyBlock } from "./schema";
 
@@ -36,7 +38,7 @@ function card<K extends Card["kind"]>(group: Group, id: string | null, kinds: K[
   return found && (kinds as string[]).includes(found.kind) ? (found as Extract<Card, { kind: K }>) : undefined;
 }
 
-function one(block: ReplyBlock, group: Group, me: MemberId, now: number): string {
+function one(block: ReplyBlock, group: Group, me: MemberId, now: number, before: Group | null): string {
   const names = (ids: string[]) => ids.map((id) => nameOf(group.members, id, me).replace(/^You$/, "you"));
   switch (block.view) {
     case "say":
@@ -94,18 +96,31 @@ function one(block: ReplyBlock, group: Group, me: MemberId, now: number): string
       const splits = group.cards.filter(
         (c): c is Extract<Card, { kind: "split" }> => c.kind === "split" && (!block.cardId || c.id === block.cardId),
       );
-      if (splits.length === 0) return "There are no shared costs on the board.";
-      return splits
-        .map((c) => {
-          const t = settleUp(c, group.members);
-          if (t.length === 0) return `${named(c.title)}: everyone is square.`;
-          const lines = t.slice(0, 4).map((x) => {
-            const from = names([x.from])[0];
-            return `${from} ${from === "you" ? "pay" : "pays"} ${names([x.to])[0]} ${money(x.cents, group.currency)}`;
-          });
-          return `${named(c.title)}: ${listWords(lines, 4)}${t.length > 4 ? `, and ${t.length - 4} more` : ""}.`;
-        })
-        .join(" ");
+      const bills = group.cards.filter(
+        (c): c is Extract<Card, { kind: "bill" }> => c.kind === "bill" && (!block.cardId || c.id === block.cardId),
+      );
+      if (splits.length === 0 && bills.length === 0) return "There are no shared costs on the board.";
+      const fromSplits = splits.map((c) => {
+        const t = settleUp(c, group.members);
+        if (t.length === 0) return `${named(c.title)}: everyone is square.`;
+        const lines = t.slice(0, 4).map((x) => {
+          const from = names([x.from])[0];
+          return `${from} ${from === "you" ? "pay" : "pays"} ${names([x.to])[0]} ${money(x.cents, group.currency)}`;
+        });
+        return `${named(c.title)}: ${listWords(lines, 4)}${t.length > 4 ? `, and ${t.length - 4} more` : ""}.`;
+      });
+      const fromBills = bills.map((c) => {
+        if (!c.paidBy) return `${named(c.title)}: nobody has said they paid yet.`;
+        const owing = billSummary(c).shares.filter((x) => x.member !== c.paidBy);
+        if (owing.length === 0) return `${named(c.title)}: nobody owes anything yet.`;
+        const payer = names([c.paidBy])[0];
+        const lines = owing.slice(0, 4).map((x) => {
+          const from = names([x.member])[0];
+          return `${from} ${from === "you" ? "owe" : "owes"} ${payer} ${money(x.totalCents, group.currency)}`;
+        });
+        return `${named(c.title)}: ${listWords(lines, 4)}${owing.length > 4 ? `, and ${owing.length - 4} more` : ""}.`;
+      });
+      return [...fromSplits, ...fromBills].join(" ");
     }
 
     case "unclaimed": {
@@ -135,13 +150,21 @@ function one(block: ReplyBlock, group: Group, me: MemberId, now: number): string
         ? `${plural(cards.length, "card needs", "cards need")} you: ${listWords(cards.map((c) => named(c.title)), 4)}.`
         : "Nothing needs you. You're all caught up.";
     }
+
+    case "catch_up": {
+      const changes = before ? changesSince(before, group, me) : [];
+      if (changes.length === 0) return "Nothing new since you last looked.";
+      const lines = changes.slice(0, 4).map((c) => `${c.who ? names([c.who])[0] : ""} ${c.text}`.trim());
+      const more = changes.length > 4 ? `, and ${changes.length - 4} more` : "";
+      return `Since you last looked: ${listWords(lines, 4)}${more}.`;
+    }
   }
 }
 
 /** The whole spoken answer, in the order the views were given. */
-export function speakReply(reply: ReplyBlock[], group: Group, me: MemberId, now: number): string {
+export function speakReply(reply: ReplyBlock[], group: Group, me: MemberId, now: number, before: Group | null = null): string {
   return reply
-    .map((block) => one(block, group, me, now))
+    .map((block) => one(block, group, me, now, before))
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")

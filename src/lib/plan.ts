@@ -1,5 +1,5 @@
 import { money } from "./money";
-import { chipinTotal, isClosed, isDone, pollLeaders, splitTotal, waitingOn, whenBest } from "./selectors";
+import { billSummary, chipinTotal, isClosed, isDone, pollLeaders, splitTotal, waitingOn, whenBest } from "./selectors";
 import { fmtLongDate, fmtTime, listNames } from "./time";
 import type { Card, Group, MemberId } from "./types";
 
@@ -181,6 +181,12 @@ function read(
         const each = Math.round(total / Math.max(1, group.members.length));
         facts.push({ label: "Costs", value: `${money(total, group.currency)} so far, ${money(each, group.currency)} each`, detail: card.title, cardId: id });
       }
+      return undefined;
+    }
+    case "bill": {
+      const sum = billSummary(card);
+      facts.push({ label: "Bill", value: money(sum.totalCents, group.currency), detail: card.place ?? card.title, cardId: id });
+      if (sum.unclaimedCents > 0) open.push({ cardId: id, text: `${card.title} ${money(sum.unclaimedCents, group.currency)} isn't claimed yet.` });
       return undefined;
     }
     case "chipin": {

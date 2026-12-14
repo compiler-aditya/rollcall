@@ -1,5 +1,6 @@
 import { dayKey, fromDayKey, addDays, HOUR } from "./time";
 import type {
+  BillCard,
   Card,
   CheckinCard,
   ChipinCard,
@@ -26,6 +27,8 @@ export function answeredBy(card: Card): MemberId[] | null {
       return Object.keys(card.answers);
     case "note":
       return card.seenBy;
+    case "bill":
+      return [...new Set(card.items.flatMap((i) => i.by))];
     default:
       return null;
   }
@@ -104,9 +107,78 @@ export function needsYou(card: Card, me: MemberId, now: number): boolean {
       return card.items.some((i) => !i.by);
     case "chipin":
       return card.pledges[me] === undefined;
+    case "bill":
+      // Your part of the bill is still unclaimed until you tap what you had.
+      return card.items.some((i) => i.by.length === 0) && !card.items.some((i) => i.by.includes(me));
     default:
       return false;
   }
+}
+
+/** Shares `total` out in proportion to `weights`, to the cent, so the parts always add up exactly. */
+export function apportion(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (total <= 0 || sum <= 0) return weights.map(() => 0);
+  const raw = weights.map((w) => (total * w) / sum);
+  const out = raw.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (const { i } of order) {
+    if (left <= 0) break;
+    out[i]++;
+    left--;
+  }
+  return out;
+}
+
+export interface BillShare {
+  member: MemberId;
+  /** Their items, split with anyone they shared them with. */
+  itemsCents: number;
+  /** Their part of tax and tip, in proportion to their items. */
+  extraCents: number;
+  totalCents: number;
+}
+
+export interface BillSummary {
+  subtotalCents: number;
+  totalCents: number;
+  claimedCents: number;
+  unclaimedCents: number;
+  /** Everyone who had something, biggest share first. */
+  shares: BillShare[];
+}
+
+/**
+ * Who owes what on a bill. Shared items are split evenly between everyone on
+ * them; tax and tip are shared in proportion to what each person had. Every
+ * split is rounded so the cents add up exactly.
+ */
+export function billSummary(card: BillCard): BillSummary {
+  const items = new Map<MemberId, number>();
+  let claimedCents = 0;
+  let subtotalCents = 0;
+  for (const item of card.items) {
+    subtotalCents += item.cents;
+    if (item.by.length === 0) continue;
+    claimedCents += item.cents;
+    const parts = apportion(item.cents, item.by.map(() => 1));
+    item.by.forEach((m, i) => items.set(m, (items.get(m) ?? 0) + parts[i]));
+  }
+  const members = [...items.keys()];
+  // Tax and tip follow the food that has been claimed so far.
+  const extraClaimed = subtotalCents > 0 ? Math.round((card.extraCents * claimedCents) / subtotalCents) : 0;
+  const extras = apportion(extraClaimed, members.map((m) => items.get(m)!));
+  const shares = members
+    .map((member, i) => ({ member, itemsCents: items.get(member)!, extraCents: extras[i], totalCents: items.get(member)! + extras[i] }))
+    .sort((a, b) => b.totalCents - a.totalCents);
+  return {
+    subtotalCents,
+    totalCents: subtotalCents + card.extraCents,
+    claimedCents,
+    unclaimedCents: subtotalCents - claimedCents,
+    shares,
+  };
 }
 
 export interface Tally {

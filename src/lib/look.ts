@@ -40,6 +40,7 @@ export const KIND_COLOR: Record<CardKind, string> = {
   itinerary: "sky",
   split: "mint",
   chipin: "butter",
+  bill: "peach",
   rides: "lilac",
   place: "peach",
   note: "sand",

@@ -8,6 +8,7 @@ import { canEdit, isDone, MAX_PINNED, needsYou } from "@/lib/selectors";
 import { useGroup } from "@/lib/store";
 import type { Card } from "@/lib/types";
 import { CardMenu, type MenuItem } from "./CardMenu";
+import { FromChat } from "./FromChat";
 
 /** Stickers sit a little crooked, the way a real one lands. */
 const STICKER_TILT = ["-9deg", "7deg", "-4deg"];
@@ -134,6 +135,7 @@ export function CardShell({
         )}
       </h3>
       <div className="mt-3">{children}</div>
+      <FromChat card={card} />
     </article>
   );
 }

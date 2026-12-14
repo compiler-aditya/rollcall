@@ -37,7 +37,21 @@ export type CardKind =
   | "place"
   | "link"
   | "rides"
-  | "chipin";
+  | "chipin"
+  | "bill";
+
+/**
+ * Something a member said in the chat a card was made from ("19th works for
+ * me"), as the planner read it. It is only a suggestion: it never counts until
+ * that member confirms it with a tap, and it goes away when they answer.
+ */
+export interface Suggestion {
+  who: MemberId;
+  /** What it would answer, in words: an option, a slot, "in", an item, "drive". */
+  answer: string;
+  /** Their own words from the chat. */
+  quote: string;
+}
 
 interface CardBase {
   id: string;
@@ -58,6 +72,8 @@ interface CardBase {
   nudgedAt?: number;
   /** Last time the automation sent the day-before reminder for this card. */
   remindedAt?: number;
+  /** Answers people gave in the chat this card was made from, waiting for each of them to confirm. */
+  fromChat?: Suggestion[];
 }
 
 export interface Option {
@@ -217,6 +233,26 @@ export interface ChipinCard extends CardBase {
   pledges: Record<MemberId, number>;
 }
 
+export interface BillItem {
+  id: string;
+  label: string;
+  cents: number;
+  /** Who had it. Shared evenly between them. */
+  by: MemberId[];
+}
+
+/** A restaurant bill, line by line. Everyone taps what they had; tax and tip are shared in proportion. */
+export interface BillCard extends CardBase {
+  kind: "bill";
+  items: BillItem[];
+  /** Tax, service and tip together. */
+  extraCents: number;
+  /** Who paid the restaurant. Everyone else pays them back. */
+  paidBy?: MemberId;
+  /** Where, if the receipt said. */
+  place?: string;
+}
+
 export type Card =
   | PollCard
   | WhenCard
@@ -234,7 +270,8 @@ export type Card =
   | PlaceCard
   | LinkCard
   | RidesCard
-  | ChipinCard;
+  | ChipinCard
+  | BillCard;
 
 export type LogKind = "nudge" | "result" | "reminder" | "recap";
 

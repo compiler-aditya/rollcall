@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowUp, AudioLines, LoaderCircle, Mic, MicOff, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, Flame, LoaderCircle, Mic, MicOff, Sparkles, Square, X } from "lucide-react";
 import { Renderer } from "@openuidev/react-lang";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { BRAND } from "@/lib/brand";
 import { currencyOf } from "@/lib/money";
 import { BoardLookup, rollcallLibrary, type OpenCard } from "@/lib/openui/library";
@@ -10,11 +10,16 @@ import { REPLY_ACTION } from "@/lib/openui/replies";
 import { cardMessage, groupNudge, withLink } from "@/lib/share";
 import { answersToActions, boardFor, type BoardEffect } from "@/lib/planner/answers";
 import { speakReply } from "@/lib/planner/speak";
-import { understand, type Progress } from "@/lib/planner/client";
+import { importChat, looksLikeChat, readReceipt, shrinkPhoto, understand, type Progress } from "@/lib/planner/client";
+import { useSeen } from "@/lib/seen";
 import { materialize } from "@/lib/planner/materialize";
 import type { PlanDraft } from "@/lib/planner/schema";
 import { useGroup } from "@/lib/store";
+import { ImportSheet } from "./ImportSheet";
 import { useVoice } from "./useVoice";
+
+/** Where a draft came from, so the preview can say so. */
+export type DraftOrigin = "chat" | "photo";
 
 /** Examples to tap. The amounts are written in the group's own currency. */
 function suggestions(code: string | undefined): string[] {
@@ -49,10 +54,11 @@ export function Composer({
   onView,
   onOpen,
   onShare,
+  replyRequest = null,
   floating = false,
 }: {
   /** A whole plan (several cards) that was typed opens as a preview first. */
-  onDraft: (draft: { plan: PlanDraft; source: "ai" | "rules"; program?: string; provider?: string }) => void;
+  onDraft: (draft: { plan: PlanDraft; source: "ai" | "rules"; program?: string; provider?: string; origin?: DraftOrigin }) => void;
   /** A card that was posted straight away. This says which one. */
   onPosted: (cardId: string) => void;
   /** "Show the list": switch the board view. */
@@ -61,16 +67,80 @@ export function Composer({
   onOpen: (cardId: string) => void;
   /** "Send the poll to the chat": open the share sheet for a card. */
   onShare: (cardId: string) => void;
+  /** Show a reply without asking anything, e.g. "catch me up" from the board's banner. A new key shows it again. */
+  replyRequest?: { key: number; program: string } | null;
   /** On the board the bar floats with nothing behind it. In the list it sits on a fade. */
   floating?: boolean;
 }) {
   const { group, me, now, dispatch, newId, toast } = useGroup();
+  const seen = useSeen();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   // What the planner has written so far, as OpenUI Lang. Drawn while it is still arriving.
   const [live, setLive] = useState<Progress | null>(null);
+  // What the live panel says it is doing: writing cards, reading a chat, reading a bill.
+  const [liveLabel, setLiveLabel] = useState("Writing the cards");
   // A finished reply to a question about the board. It stays up, reading live data, until closed.
   const [answer, setAnswer] = useState<{ program: string; provider?: string } | null>(null);
+  // The "turn a chat into a board" sheet, with what was pasted to open it.
+  const [importing, setImporting] = useState<string | null>(null);
+  const photo = useRef<HTMLInputElement>(null);
+
+  // A reply asked for from outside (the catch-up banner) shows once per key.
+  const [shownRequest, setShownRequest] = useState<number | null>(null);
+  if (replyRequest && replyRequest.key !== shownRequest) {
+    setShownRequest(replyRequest.key);
+    setAnswer({ program: replyRequest.program });
+  }
+
+  /** A pasted chat: drafts the cards it was trying to sort out, with what people said. */
+  const runImport = async (chat: string) => {
+    setImporting(null);
+    setAnswer(null);
+    setBusy(true);
+    setLiveLabel("Reading your chat");
+    try {
+      const result = await importChat(chat, group, setLive);
+      if (result.ok && result.plan.cards.length > 0) {
+        onDraft({ plan: result.plan, source: "ai", program: result.program, provider: result.provider, origin: "chat" });
+      } else {
+        toast(result.ok ? "Couldn't find anything to plan in that chat." : result.error);
+      }
+    } finally {
+      setLive(null);
+      setLiveLabel("Writing the cards");
+      setBusy(false);
+    }
+  };
+
+  /** A photo of a bill: read line by line into a Bill card to check before posting. */
+  const runReceipt = async (file: File) => {
+    setAnswer(null);
+    setBusy(true);
+    setLiveLabel("Reading the bill");
+    try {
+      let image: string;
+      try {
+        image = await shrinkPhoto(file);
+      } catch {
+        toast("Couldn't open that photo. Try a JPEG or PNG.");
+        return;
+      }
+      const result = await readReceipt(image, group, setLive);
+      if (result.ok && result.plan.cards.some((c) => c.kind === "bill")) {
+        onDraft({ plan: result.plan, source: "ai", program: result.program, provider: result.provider, origin: "photo" });
+      } else if (result.ok && result.reply[0]?.view === "say") {
+        toast(result.reply[0].text);
+      } else {
+        toast(result.ok ? "Couldn't read a bill in that photo. Try a clearer one." : result.error);
+      }
+    } finally {
+      setLive(null);
+      setLiveLabel("Writing the cards");
+      setBusy(false);
+      if (photo.current) photo.current.value = "";
+    }
+  };
 
   /**
    * Buttons inside a reply fire OpenUI actions. Each one becomes the same
@@ -177,6 +247,7 @@ export function Composer({
         group,
         me,
         clock(),
+        seen.before,
       );
       if (said.length) toast(sentences(said), undo);
       return [said.length ? sentences(said) : "", spokenReply].filter(Boolean).join(" ") || "Here's what the board says.";
@@ -291,7 +362,7 @@ export function Composer({
           >
             <p className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-muted">
               <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Writing the cards
+              {liveLabel}
               {live.provider && (
                 <span className="rounded-full border border-ink/30 bg-white px-1.5 py-0.5 normal-case tracking-normal">
                   {live.provider === "nebius" ? "Nebius" : "OpenUI Gateway"} · OpenUI Lang
@@ -339,6 +410,24 @@ export function Composer({
           </div>
         ) : voice.active ? null : (
           <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-2">
+            <button
+              type="button"
+              disabled={working}
+              onClick={() => setImporting("")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border-[1.5px] border-ink bg-highlight px-3 py-1.5 text-xs font-bold shadow-[1px_1px_0_#1d1b18] active:translate-x-px active:translate-y-px active:shadow-none"
+            >
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+              Turn a chat into a board
+            </button>
+            <button
+              type="button"
+              disabled={working}
+              onClick={() => photo.current?.click()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border-[1.5px] border-ink bg-highlight px-3 py-1.5 text-xs font-bold shadow-[1px_1px_0_#1d1b18] active:translate-x-px active:translate-y-px active:shadow-none"
+            >
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              Split a bill from a photo
+            </button>
             {suggestions(group.currency).map((s) => (
               <button
                 key={s}
@@ -364,6 +453,14 @@ export function Composer({
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              // A pasted group chat is not one sentence: offer to turn it into a board.
+              const pasted = e.clipboardData.getData("text");
+              if (looksLikeChat(pasted)) {
+                e.preventDefault();
+                setImporting(pasted);
+              }
+            }}
             disabled={working}
             maxLength={400}
             enterKeyHint="send"
@@ -372,6 +469,29 @@ export function Composer({
             placeholder={busy ? "Working on it…" : `Ask ${BRAND.name}: "poll for Saturday dinner"`}
             className="relative min-w-0 flex-1 bg-transparent px-1.5 py-2 text-base outline-none placeholder:text-muted/70"
           />
+          <input
+            ref={photo}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void runReceipt(file);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => photo.current?.click()}
+            disabled={working || voice.active}
+            aria-label="Split a bill from a photo"
+            title="Split a bill from a photo"
+            className="relative flex h-10 w-10 items-center justify-center rounded-xl text-ink hover:bg-ink/[0.06] disabled:opacity-40"
+          >
+            <Camera className="h-5 w-5" />
+          </button>
           {voice.supported && (
             <button
               type="button"
@@ -396,6 +516,7 @@ export function Composer({
           </button>
         </form>
       </div>
+      {importing !== null && <ImportSheet initial={importing} onClose={() => setImporting(null)} onImport={(chat) => void runImport(chat)} />}
     </div>
   );
 }

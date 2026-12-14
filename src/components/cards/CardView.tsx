@@ -6,6 +6,7 @@ import { PollBody, WheelBody, WhenBody } from "./decide";
 import { ChipinBody, LinkBody, PlaceBody, RidesBody } from "./extras";
 import { BringBody, CountdownBody, ItineraryBody, RsvpBody, SplitBody, TodosBody } from "./plan";
 import { CheckinBody, NoteBody, PhotosBody, QuestionBody } from "./touch";
+import { BillBody } from "./bill";
 
 function Body({ card }: { card: Card }) {
   switch (card.kind) {
@@ -43,6 +44,8 @@ function Body({ card }: { card: Card }) {
       return <RidesBody card={card} />;
     case "chipin":
       return <ChipinBody card={card} />;
+    case "bill":
+      return <BillBody card={card} />;
   }
 }
 

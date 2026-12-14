@@ -1,7 +1,7 @@
 "use client";
 
 import { Renderer } from "@openuidev/react-lang";
-import { Code2, Plus, Trash2, X } from "lucide-react";
+import { Code2, Flame, Plus, Trash2, X } from "lucide-react";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Sheet } from "@/components/ui/Sheet";
 import { BRAND } from "@/lib/brand";
@@ -10,10 +10,11 @@ import { planToOpenUI } from "@/lib/openui/codec";
 import { rollcallLibrary } from "@/lib/openui/library";
 import { planNames } from "@/lib/plan";
 import { applyDraft, toDraft } from "@/lib/planner/edit";
-import { draftProblem, materialize } from "@/lib/planner/materialize";
+import { draftProblem, materialize, memberNamed } from "@/lib/planner/materialize";
 import type { Draft, PlanDraft } from "@/lib/planner/schema";
 import { useGroup } from "@/lib/store";
 import type { Card } from "@/lib/types";
+import type { DraftOrigin } from "./Composer";
 
 const LABEL = "mb-1 block text-[11px] font-bold uppercase tracking-wider text-muted";
 
@@ -35,6 +36,7 @@ const TITLE_HINT: Record<Draft["kind"], string> = {
   link: "Cabin booking",
   rides: "Rides to the lake",
   chipin: "Gift for Mei",
+  bill: "Dinner at Thai Basil",
 };
 
 function ListField({
@@ -384,6 +386,91 @@ function Fields({
       );
     case "rides":
       return editing ? null : <p className="text-sm text-muted">Starts empty. Drivers add their car once it&apos;s posted.</p>;
+    case "bill": {
+      const lines = draft.items;
+      const sub = lines.reduce((sum, l) => sum + (Number.isFinite(l.amount) ? Math.round(l.amount * 100) : 0), 0);
+      const extra = Number.isFinite(draft.extra) ? Math.round(draft.extra * 100) : 0;
+      const setLine = (i: number, next: { label: string; amount: number }) =>
+        onChange({ ...draft, items: lines.map((l, n) => (n === i ? next : l)) });
+      const amount = (v: string) => (v === "" ? Number.NaN : Number(v));
+      return (
+        <>
+          <div>
+            <span className={LABEL}>What was on the bill</span>
+            <ul className="space-y-1.5">
+              {lines.map((line, i) => (
+                <li key={i} className="flex items-center gap-1.5">
+                  <input
+                    className="field !py-1.5"
+                    value={line.label}
+                    maxLength={80}
+                    aria-label={`Item ${i + 1}`}
+                    placeholder="Pad thai"
+                    onChange={(e) => setLine(i, { ...line, label: e.target.value })}
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    inputMode="decimal"
+                    className="field !w-24 !py-1.5 text-right tabular-nums"
+                    aria-label={`Price of item ${i + 1}`}
+                    value={Number.isFinite(line.amount) ? line.amount : ""}
+                    onChange={(e) => setLine(i, { ...line, amount: amount(e.target.value) })}
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove item ${i + 1}`}
+                    onClick={() => onChange({ ...draft, items: lines.filter((_, n) => n !== i) })}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-ink/[0.06] hover:text-ink"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => onChange({ ...draft, items: [...lines, { label: "", amount: Number.NaN }] })}
+              className="mt-1.5 inline-flex items-center gap-1 text-sm font-semibold text-cobalt"
+            >
+              <Plus className="h-4 w-4" />
+              Add an item
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <div>
+              <span className={LABEL}>Tax, service and tip</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                inputMode="decimal"
+                className="field !w-32 !py-1.5 text-right tabular-nums"
+                aria-label="Tax, service and tip together"
+                value={Number.isFinite(draft.extra) ? draft.extra : ""}
+                onChange={(e) => onChange({ ...draft, extra: e.target.value === "" ? 0 : Number(e.target.value) })}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className={LABEL}>Where</span>
+              <input
+                className="field !py-1.5"
+                value={draft.place ?? ""}
+                maxLength={120}
+                aria-label="Where"
+                placeholder="Thai Basil"
+                onChange={(e) => onChange({ ...draft, place: e.target.value || null })}
+              />
+            </div>
+          </div>
+          <p className="text-sm">
+            Total <b className="tabular-nums">{((sub + extra) / 100).toFixed(2)}</b>
+            <span className="text-muted"> · items {(sub / 100).toFixed(2)} + {(extra / 100).toFixed(2)} tax &amp; tip</span>
+          </p>
+        </>
+      );
+    }
     default:
       return null;
   }
@@ -511,6 +598,7 @@ export function DraftSheet({
   initial,
   source,
   provider,
+  origin,
   onClose,
   onPosted,
 }: {
@@ -518,6 +606,8 @@ export function DraftSheet({
   source: "ai" | "rules" | "manual";
   /** Which service wrote the draft, when a model did. */
   provider?: string;
+  /** Made from a pasted chat or a photo of a bill. */
+  origin?: DraftOrigin;
   onClose: () => void;
   onPosted: (firstCardId: string) => void;
 }) {
@@ -532,6 +622,12 @@ export function DraftSheet({
   const problems = plan.cards.map((d) => draftProblem(d, now));
   const firstProblem = problems.find(Boolean);
   const count = plan.cards.length;
+  // People named in a pasted chat who aren't in this group: what they said, or paid, is left out.
+  const known = (who: string) => Boolean(memberNamed(group.members, who, me));
+  const said = plan.cards.flatMap((d) => ("said" in d ? (d.said ?? []) : []));
+  const payers = plan.cards.flatMap((d) => (d.kind === "split" ? d.expenses.map((e) => e.paidBy).filter((p): p is string => Boolean(p)) : []));
+  const strangers = [...new Set([...said.map((s) => s.who), ...payers].filter((who) => !known(who)))];
+  const quotes = said.filter((s) => known(s.who)).length;
 
   const post = (e?: FormEvent) => {
     e?.preventDefault();
@@ -548,7 +644,15 @@ export function DraftSheet({
 
   return (
     <Sheet
-      title={source === "manual" ? `New ${KIND[plan.cards[0]?.kind ?? "note"].name.toLowerCase()}` : `Check the ${count} cards`}
+      title={
+        source === "manual"
+          ? `New ${KIND[plan.cards[0]?.kind ?? "note"].name.toLowerCase()}`
+          : origin === "photo"
+            ? "Check the bill"
+            : count === 1
+              ? "Check the card"
+              : `Check the ${count} cards`
+      }
       onClose={onClose}
       footer={
         <div className="flex items-center gap-3">
@@ -559,10 +663,34 @@ export function DraftSheet({
         </div>
       }
     >
-      {source !== "manual" && (
-        <p className="mb-3 text-sm text-muted">
-          {BRAND.name} drafted these from your sentence. Change anything, or remove what you don&apos;t want.
+      {origin === "chat" ? (
+        <div className="mb-3 rounded-xl bg-highlight/60 px-3 py-2 text-sm leading-relaxed">
+          <p className="flex items-center gap-1.5 font-bold">
+            <Flame className="h-4 w-4" aria-hidden="true" />
+            Burned from your chat
+          </p>
+          <p className="mt-0.5">
+            {quotes > 0
+              ? `${quotes} ${quotes === 1 ? "answer" : "answers"} found in what people said. Each shows on its card as a quote, and only counts once that person taps "That's right".`
+              : "Change anything, or remove what you don't want."}
+          </p>
+          {strangers.length > 0 && (
+            <p className="mt-1 text-xs text-ink/70">
+              Not in this group yet: {strangers.join(", ")}. What they said or paid is left out. Invite them, then they can answer themselves.
+            </p>
+          )}
+        </div>
+      ) : origin === "photo" ? (
+        <p className="mb-3 rounded-xl bg-highlight/60 px-3 py-2 text-sm leading-relaxed">
+          <b>Read from your photo.</b> Check each price against the bill, then post it: everyone taps what they had, and tax and tip are
+          shared in proportion.
         </p>
+      ) : (
+        source !== "manual" && (
+          <p className="mb-3 text-sm text-muted">
+            {BRAND.name} drafted these from your sentence. Change anything, or remove what you don&apos;t want.
+          </p>
+        )
       )}
       {plan.plan && count > 1 && (
         <p className="mb-3 text-xs text-muted">

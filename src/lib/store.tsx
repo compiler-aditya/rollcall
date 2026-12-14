@@ -23,7 +23,7 @@ import type { Group, MemberId } from "./types";
  */
 
 // Bumped when the demo gains cards, so an old saved copy is replaced by the new one.
-const STORAGE_VERSION = 3;
+const STORAGE_VERSION = 4;
 
 interface Stored {
   v: number;

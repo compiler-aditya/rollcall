@@ -57,6 +57,8 @@ const base = {
   color: cardColor.optional(),
   stickers: stickers.optional(),
   createdBy: id,
+  // What people said in the chat a card was made from. Suggestions only: they never count as answers.
+  fromChat: few(z.object({ who: id, answer: label(120), quote: z.string().max(240) }), 40).optional(),
   createdAt: time,
   closesAt: time.optional(),
 };
@@ -112,6 +114,15 @@ const card = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("photos"), prompt: z.string().max(140).optional(), photos: z.array(z.never()).max(0) }),
   z.object({ ...base, kind: z.literal("rides"), rides: z.array(z.never()).max(0) }),
   z.object({ ...base, kind: z.literal("chipin"), goalCents, pledges: z.record(id, z.never()) }),
+  // A bill starts with nobody on any item: each person taps what they had.
+  z.object({
+    ...base,
+    kind: z.literal("bill"),
+    items: few(z.object({ id, label: label(80), cents: z.number().int().min(0).max(100_000_00), by: z.array(z.never()).max(0) }), 60).min(1),
+    extraCents: z.number().int().min(0).max(100_000_00),
+    paidBy: id.optional(),
+    place: z.string().max(120).optional(),
+  }),
 ]);
 
 const cardId = id;
@@ -155,6 +166,9 @@ export const clientAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("rides.cancel"), cardId, rideId: id }),
   z.object({ type: z.literal("rides.join"), cardId, rideId: id }),
   z.object({ type: z.literal("chipin.pledge"), cardId, cents: z.number() }),
+  z.object({ type: z.literal("bill.toggle"), cardId, itemId: id }),
+  z.object({ type: z.literal("bill.paid"), cardId }),
+  z.object({ type: z.literal("card.unsuggest"), cardId }),
   z.object({ type: z.literal("card.move"), cardId, beforeId: id.nullable() }),
   // An edit carries the card's new wording. What people have added (photos,
   // rides, pledges) stays on the server, so the browser sends those empty.

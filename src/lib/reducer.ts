@@ -39,6 +39,12 @@ export type ActionBody =
   | { type: "rides.cancel"; cardId: string; rideId: string }
   | { type: "rides.join"; cardId: string; rideId: string }
   | { type: "chipin.pledge"; cardId: string; cents: number }
+  /** "I had this" on a bill. Again takes it back. Shared items are split between everyone on them. */
+  | { type: "bill.toggle"; cardId: string; itemId: string }
+  /** "I paid the bill." Again takes it back. */
+  | { type: "bill.paid"; cardId: string }
+  /** "That's not what I meant": drop what the chat suggested for you on this card. */
+  | { type: "card.unsuggest"; cardId: string }
   /** Put a card just before another one, or last when `beforeId` is null. */
   | { type: "card.move"; cardId: string; beforeId: string | null }
   /** Change what a card says. `card` carries the new wording; answers are kept. */
@@ -174,6 +180,19 @@ function reword(card: Card, next: Card, actor: MemberId): Card | null {
       if (!Number.isFinite(goalCents) || goalCents < 1 || goalCents > 100_000_00) return null;
       return { ...card, title, goalCents };
     }
+    case "bill": {
+      if (next.kind !== "bill" || next.items.length < 1) return null;
+      const before = new Map(card.items.map((i) => [i.id, i]));
+      const extraCents = Math.round(next.extraCents);
+      if (!Number.isFinite(extraCents) || extraCents < 0 || extraCents > 100_000_00) return null;
+      return {
+        ...card,
+        title,
+        items: next.items.map((i) => ({ id: i.id, label: i.label, cents: i.cents, by: before.get(i.id)?.by ?? [] })),
+        extraCents,
+        place: next.place ? clean(next.place, 120) || undefined : undefined,
+      };
+    }
     case "rsvp":
     case "question":
     case "split":
@@ -182,7 +201,23 @@ function reword(card: Card, next: Card, actor: MemberId): Card | null {
   }
 }
 
+/** Actions that are someone answering a card. Answering replaces what the chat suggested for them. */
+const ANSWERS = new Set<ActionBody["type"]>([
+  "poll.vote", "when.toggle", "when.none", "rsvp.set", "bring.claim", "todos.claim", "todos.toggle",
+  "question.answer", "rides.offer", "rides.join", "chipin.pledge", "bill.toggle", "note.ack", "checkin.mark",
+]);
+
 export function reduce(group: Group, action: Action): Group {
+  const next = apply(group, action);
+  if (next === group || !ANSWERS.has(action.type) || !("cardId" in action)) return next;
+  return update(next, action.cardId, null, (card) => {
+    if (!card.fromChat?.some((s) => s.who === action.actor)) return null;
+    const left = card.fromChat.filter((s) => s.who !== action.actor);
+    return { ...card, fromChat: left.length ? left : undefined };
+  });
+}
+
+function apply(group: Group, action: Action): Group {
   const { actor, at } = action;
 
   switch (action.type) {
@@ -426,6 +461,30 @@ export function reduce(group: Group, action: Action): Group {
           pledges[actor] = cents;
         }
         return { ...card, pledges };
+      });
+
+    case "bill.toggle":
+      return update(group, action.cardId, "bill", (card) => {
+        const item = card.items.find((i) => i.id === action.itemId);
+        if (!item) return null;
+        const mine = item.by.includes(actor);
+        return {
+          ...card,
+          items: card.items.map((i) =>
+            i.id === item.id ? { ...i, by: mine ? i.by.filter((m) => m !== actor) : [...i.by, actor] } : i,
+          ),
+        };
+      });
+
+    case "bill.paid":
+      return update(group, action.cardId, "bill", (card) => ({ ...card, paidBy: card.paidBy === actor ? undefined : actor }));
+
+    case "card.unsuggest":
+      return update(group, action.cardId, null, (card) => {
+        const all = card.fromChat ?? [];
+        const left = all.filter((s) => s.who !== actor);
+        if (left.length === all.length) return null;
+        return { ...card, fromChat: left.length ? left : undefined };
       });
 
     case "card.move": {

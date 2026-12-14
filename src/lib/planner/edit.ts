@@ -49,6 +49,15 @@ export function toDraft(card: Card): Draft {
       return { kind: "rides", title };
     case "chipin":
       return { kind: "chipin", title, goal: card.goalCents / 100 };
+    case "bill":
+      return {
+        kind: "bill",
+        title,
+        items: card.items.map((i) => ({ label: i.label, amount: i.cents / 100 })),
+        extra: card.extraCents / 100,
+        paidBy: null,
+        place: card.place ?? null,
+      };
   }
 }
 
@@ -154,6 +163,19 @@ export function applyDraft(card: Card, draft: Draft, newId: () => string): Card 
       return { ...card, title, goalCents: Math.round(draft.goal * 100), pledges: {} };
     case "rides":
       return { ...card, title, rides: [] };
+    case "bill": {
+      if (draft.kind !== "bill") return null;
+      const lines = draft.items.filter((i) => i.label.trim() && Number.isFinite(i.amount) && i.amount >= 0).slice(0, 60);
+      if (lines.length === 0) return null;
+      // Items keep their ids by position, so what people tapped stays with them. The server keeps the claims.
+      return {
+        ...card,
+        title,
+        items: lines.map((i, n) => ({ id: card.items[n]?.id ?? newId(), label: tidy(i.label, 80), cents: Math.round(i.amount * 100), by: [] })),
+        extraCents: Math.max(0, Math.round((Number.isFinite(draft.extra) ? draft.extra : 0) * 100)),
+        place: draft.place ? tidy(draft.place, 120) || undefined : undefined,
+      };
+    }
     case "rsvp":
     case "question":
     case "split":

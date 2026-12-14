@@ -103,7 +103,9 @@ describe("what the server lets a browser do", () => {
             ? { ...card, rides: [] }
             : card.kind === "chipin"
               ? { ...card, pledges: {} }
-              : card;
+              : card.kind === "bill"
+                ? { ...card, items: card.items.map((i) => ({ ...i, by: [] })) }
+                : card;
       const verdict = admit(demo, "you", { type: "cards.post", cards: [posted] }, now);
       expect(verdict.ok, `${card.kind} card should be accepted`).toBe(true);
       kinds.add(card.kind);

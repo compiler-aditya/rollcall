@@ -1,6 +1,6 @@
 import { BRAND } from "./brand";
 import { money } from "./money";
-import { answeredBy, chipinTotal, isClosed, isDone, pollLeaders, splitTotal, waitingOn, whenBest } from "./selectors";
+import { answeredBy, billSummary, chipinTotal, isClosed, isDone, pollLeaders, splitTotal, waitingOn, whenBest } from "./selectors";
 import { fmtDate, fmtTime, listNames } from "./time";
 import type { Card, Group, Member, MemberId } from "./types";
 
@@ -112,6 +112,14 @@ export function cardMessage(card: Card, group: Group, me: MemberId, now: number)
       return { text: title, ask: "See the schedule:" };
     case "split":
       return { text: `${title}: ${money(splitTotal(card), group.currency)} so far.`, ask: "Add what you paid:" };
+    case "bill": {
+      const sum = billSummary(card);
+      const open = card.items.filter((i) => i.by.length === 0).map((i) => i.label);
+      const payer = group.members.find((m) => m.id === card.paidBy);
+      const paid = payer ? ` ${payer.id === me ? "I" : payer.short} paid.` : "";
+      if (open.length === 0) return { text: `${title}: ${money(sum.totalCents, group.currency)}, every item is claimed.${paid}`, ask: "See what you owe:" };
+      return { text: `${title}: ${money(sum.totalCents, group.currency)}.${paid} Nobody has claimed ${listNames(open.slice(0, 6))} yet.`, ask: "Tap what you had:" };
+    }
     case "checkin":
       return { text: title, ask: isDone(card, now) ? "See how it went:" : "Check in today:" };
     case "photos":

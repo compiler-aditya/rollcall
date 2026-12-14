@@ -10,18 +10,33 @@ import { z } from "zod";
 const title = z.string().min(1).max(120);
 const items = z.array(z.string().min(1).max(80)).max(12);
 
+/**
+ * For cards made from a pasted group chat: what members already said there,
+ * in their own words. Only ever a suggestion: materialize keeps it on the card
+ * as `fromChat`, and nothing counts until that member confirms it.
+ */
+export const saidSchema = z.object({
+  who: z.string().min(1).max(40).describe("First name of the member who said it"),
+  answer: z.string().min(1).max(120).describe("What it answers: an option, a slot, in/maybe/out, an item, drive, an amount"),
+  quote: z.string().max(240).describe("Their exact words from the chat"),
+});
+export type Said = z.infer<typeof saidSchema>;
+const said = z.array(saidSchema).max(24).optional();
+
 export const draftSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("poll"),
     title,
     options: items.describe("2 to 8 short option labels"),
     closesAt: z.string().nullable().describe("ISO 8601 date-time when voting closes, or null"),
+    said,
   }),
   z.object({
     kind: z.literal("when"),
     title,
     slots: items.describe("2 to 8 candidate dates or times, e.g. 'Sat, Dec 19'"),
     closesAt: z.string().nullable(),
+    said,
   }),
   z.object({
     kind: z.literal("wheel"),
@@ -31,15 +46,15 @@ export const draftSchema = z.discriminatedUnion("kind", [
       .describe("members = everyone in the group, going = people who said yes, custom = use names"),
     names: items.describe("Only used when source is custom. Never put group members here."),
   }),
-  z.object({ kind: z.literal("rsvp"), title }),
+  z.object({ kind: z.literal("rsvp"), title, said }),
   z.object({
     kind: z.literal("countdown"),
     title,
     at: z.string().describe("ISO 8601 date-time of the event"),
     label: z.string().max(40).nullable(),
   }),
-  z.object({ kind: z.literal("bring"), title, items }),
-  z.object({ kind: z.literal("todos"), title, items }),
+  z.object({ kind: z.literal("bring"), title, items, said }),
+  z.object({ kind: z.literal("todos"), title, items, said }),
   z.object({
     kind: z.literal("itinerary"),
     title,
@@ -61,7 +76,7 @@ export const draftSchema = z.discriminatedUnion("kind", [
       .max(12),
   }),
   z.object({ kind: z.literal("note"), title, body: z.string().min(1).max(400) }),
-  z.object({ kind: z.literal("question"), title }),
+  z.object({ kind: z.literal("question"), title, said }),
   z.object({ kind: z.literal("checkin"), title, days: z.number().int().min(2).max(31) }),
   z.object({ kind: z.literal("photos"), title, prompt: z.string().max(80).nullable() }),
   z.object({
@@ -76,8 +91,16 @@ export const draftSchema = z.discriminatedUnion("kind", [
     url: z.string().max(500).describe("The web address the user gave. Never invent one."),
     note: z.string().max(200).nullable(),
   }),
-  z.object({ kind: z.literal("rides"), title }),
-  z.object({ kind: z.literal("chipin"), title, goal: z.number().describe("Amount to collect, in dollars") }),
+  z.object({ kind: z.literal("rides"), title, said }),
+  z.object({ kind: z.literal("chipin"), title, goal: z.number().describe("Amount to collect, in dollars"), said }),
+  z.object({
+    kind: z.literal("bill"),
+    title,
+    items: z.array(z.object({ label: z.string().min(1).max(80), amount: z.number() })).max(60),
+    extra: z.number().describe("Tax, service and tip together, 0 if none"),
+    paidBy: z.string().nullable().describe("First name of the member who paid, or null"),
+    place: z.string().max(120).nullable(),
+  }),
 ]);
 
 export const planSchema = z.object({
@@ -142,6 +165,9 @@ export const answerSchema = z.discriminatedUnion("do", [
     cards: z.string().nullable(),
   }),
   z.object({ do: z.literal("upi"), upi: z.string() }),
+  // A bill: "I had the pad thai", "I paid the bill".
+  z.object({ do: z.literal("had"), cardId: z.string(), itemId: z.string() }),
+  z.object({ do: z.literal("paid_bill"), cardId: z.string() }),
 ]);
 
 export type Answer = z.infer<typeof answerSchema>;
@@ -161,6 +187,7 @@ export const replySchema = z.discriminatedUnion("view", [
   z.object({ view: z.literal("unclaimed"), cardId: z.string() }),
   z.object({ view: z.literal("agenda"), plan: z.string().nullable() }),
   z.object({ view: z.literal("needs_me") }),
+  z.object({ view: z.literal("catch_up") }),
 ]);
 
 export type ReplyBlock = z.infer<typeof replySchema>;
@@ -214,6 +241,27 @@ export const planRequestSchema = z.object({
 });
 
 export type PlanRequest = z.infer<typeof planRequestSchema>;
+
+/** A pasted group chat, to turn into a board. */
+export const importRequestSchema = z.object({
+  chat: z.string().min(20).max(16_000),
+  nowLocal: z.string().max(80),
+  utcOffset: z.string().regex(/^[+-]\d{2}:\d{2}$/),
+  members: z.array(z.string().max(40)).max(50),
+  currency: z.string().max(3).optional(),
+});
+export type ImportRequest = z.infer<typeof importRequestSchema>;
+
+/** A photo of a bill, made small in the browser first. */
+export const receiptRequestSchema = z.object({
+  image: z
+    .string()
+    .max(3_000_000)
+    .regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/),
+  members: z.array(z.string().max(40)).max(50),
+  currency: z.string().max(3).optional(),
+});
+export type ReceiptRequest = z.infer<typeof receiptRequestSchema>;
 
 export interface PlanResponse {
   /** Null means "no AI here, use the rules planner in the browser". */

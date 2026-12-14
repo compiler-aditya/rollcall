@@ -16,6 +16,8 @@ const NEEDS_ME =
   /\bwhat (do|should) i (still )?(need|have) to\b|\bwhat needs me\b|\banything (for|from) me\b|\bwhat'?s waiting on me\b|\bwhat am i missing\b/i;
 const TALLY = /\b(what|who|which)'?s? (is )?(winning|ahead|leading)\b|\b(the )?(tally|vote count|results?)\b|\bhow'?s the vote\b/i;
 const HEADCOUNT = /\bwho'?s coming\b|\bwho is coming\b|\bhead ?count\b|\bhow many (are |people )?(coming|in)\b/i;
+const CATCH_UP =
+  /\bwhat (did|have) i miss(ed)?\b|\bcatch me up\b|\bwhat'?s new\b|\banything new\b|\bwhat (has )?happened\b|\bwhile i was (away|gone|out)\b|\bwhat changed\b/i;
 const UNCLAIMED = /\bwhat'?s (left|still needed|unclaimed)\b|\bwhat (do we|is) still (need|needed)\b|\bwhat hasn'?t been (taken|claimed)\b/i;
 
 /**
@@ -43,6 +45,7 @@ export function replyFromText(sentence: string, group: Group, now: number): Repl
   const text = sentence.trim();
   if (!text) return [];
 
+  if (CATCH_UP.test(text)) return [{ view: "catch_up" }];
   if (NEEDS_ME.test(text)) return [{ view: "needs_me" }];
 
   if (WHO_IS_LEFT.test(text)) {

@@ -1,12 +1,16 @@
 "use client";
 
 import { defineComponent, useTriggerAction } from "@openuidev/react-lang";
-import { ArrowUpRight, BellRing } from "lucide-react";
+import { ArrowUpRight, BellRing, History } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
+import { since } from "../catchup";
+import { useSeen } from "../seen";
 import type { ReactNode } from "react";
 import { KIND } from "../kinds";
 import { money } from "../money";
 import { planSummaries } from "../plan";
 import {
+  billSummary,
   isAnswerable,
   isDone,
   nameOf,
@@ -314,7 +318,8 @@ function SettleView({ cardId }: { cardId?: string | null }) {
   const splits = group.cards.filter(
     (c): c is Extract<Card, { kind: "split" }> => c.kind === "split" && (!cardId || c.id === cardId),
   );
-  if (splits.length === 0) {
+  const bills = group.cards.filter((c): c is Extract<Card, { kind: "bill" }> => c.kind === "bill" && (!cardId || c.id === cardId));
+  if (splits.length === 0 && bills.length === 0) {
     return (
       <Panel label="Who pays whom">
         <Quiet>There are no shared costs on the board yet.</Quiet>
@@ -344,6 +349,35 @@ function SettleView({ cardId }: { cardId?: string | null }) {
             )}
             <p className="mt-2 text-xs text-muted">
               Total spent {money(splitTotal(card), group.currency)}, split evenly between {group.members.length}.
+            </p>
+          </Panel>
+        );
+      })}
+      {bills.map((card) => {
+        const sum = billSummary(card);
+        const owing = sum.shares.filter((s) => s.member !== card.paidBy);
+        return (
+          <Panel key={card.id} label="Who owes on the bill" title={card.title} cardId={card.id}>
+            {!card.paidBy ? (
+              <Quiet>Nobody has said they paid the bill yet.</Quiet>
+            ) : owing.length === 0 ? (
+              <Quiet>Nobody owes anything yet.</Quiet>
+            ) : (
+              <ul className="space-y-1 text-sm">
+                {owing.map((s) => (
+                  <li key={s.member} className="flex items-baseline justify-between gap-2">
+                    <span>
+                      <b>{nameOf(group.members, s.member, me)}</b> {s.member === me ? "pay" : "pays"}{" "}
+                      <b>{nameOf(group.members, card.paidBy!, me)}</b>
+                    </span>
+                    <span className="font-mono text-xs font-bold tabular-nums">{money(s.totalCents, group.currency)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-xs text-muted">
+              Bill {money(sum.totalCents, group.currency)}
+              {sum.unclaimedCents > 0 ? `, ${money(sum.unclaimedCents, group.currency)} not claimed yet.` : ", every item claimed."}
             </p>
           </Panel>
         );
@@ -497,4 +531,53 @@ const NeedsMe = defineComponent({
   component: () => <NeedsMeView />,
 });
 
-export const REPLY_VIEWS = [Say, WhoIsLeft, Tally, Headcount, Settle, Unclaimed, Agenda, NeedsMe];
+// ---------- CatchUp ----------
+
+function CatchUpView() {
+  const { group, me, now } = useGroup();
+  const { before, at, changes } = useSeen();
+  const trigger = useTriggerAction();
+  const member = (id?: string) => (id ? group.members.find((m) => m.id === id) : undefined);
+  return (
+    <Panel label={at ? `Since you were here · ${since(at, now)}` : "Since you were here"}>
+      {!before ? (
+        <Quiet>This is your first visit here, so there is nothing to catch up on yet.</Quiet>
+      ) : changes.length === 0 ? (
+        <Quiet>Nothing new. You&apos;re up to date.</Quiet>
+      ) : (
+        <ul className="space-y-1">
+          {changes.slice(0, 12).map((c, i) => {
+            const who = member(c.who);
+            return (
+              <li key={i}>
+                <button
+                  type="button"
+                  disabled={!c.cardId}
+                  onClick={() => c.cardId && void trigger("Show this card", undefined, { type: REPLY_ACTION.open, params: { cardId: c.cardId } })}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm enabled:hover:bg-ink/[0.06]"
+                >
+                  {who ? <Avatar member={who} /> : <History className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                  <span className="min-w-0 flex-1">
+                    {who && <b>{nameOf(group.members, who.id, me)} </b>}
+                    {c.text}
+                  </span>
+                  {c.cardId && <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-cobalt" aria-hidden="true" />}
+                </button>
+              </li>
+            );
+          })}
+          {changes.length > 12 && <li className="px-2 text-xs text-muted">and {changes.length - 12} more</li>}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+const CatchUp = defineComponent({
+  name: spec.CatchUp.name,
+  description: spec.CatchUp.description,
+  props: spec.CatchUp.props,
+  component: () => <CatchUpView />,
+});
+
+export const REPLY_VIEWS = [Say, WhoIsLeft, Tally, Headcount, Settle, Unclaimed, Agenda, NeedsMe, CatchUp];

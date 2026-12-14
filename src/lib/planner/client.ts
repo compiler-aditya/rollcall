@@ -134,3 +134,98 @@ export async function understand(
   onProgress?.({ program, plan, reply, pending: 0, provider: null });
   return { plan, answers, reply, source: "rules", program };
 }
+
+function nowLocal(date: Date): string {
+  return date.toLocaleString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/** How a streamed AI job ended: cards and views to show, or why there are none. */
+export type Streamed =
+  | { ok: true; plan: PlanDraft; reply: ReplyBlock[]; program: string; provider?: string; model?: string }
+  | { ok: false; error: string };
+
+/** Send a job to an AI endpoint and read its OpenUI Lang as it streams in. Never throws. */
+async function streamProgram(path: string, body: unknown, onProgress: ((p: Progress) => void) | undefined, timeoutMs: number): Promise<Streamed> {
+  try {
+    const res = await fetch(`${API_URL}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const type = res.headers.get("content-type") ?? "";
+    if (!res.ok || !type.startsWith("text/plain") || !res.body) {
+      const reason = (await res.json().catch(() => null)) as { error?: string } | null;
+      return { ok: false, error: reason?.error ?? "Couldn't reach the planner. Try again in a moment." };
+    }
+    const provider = res.headers.get("x-rollcall-planner");
+    const model = res.headers.get("x-rollcall-model") ?? undefined;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let program = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      program += decoder.decode(value, { stream: true });
+      if (onProgress) {
+        const soFar = readPlan(program);
+        if (soFar.ok) onProgress({ program, plan: soFar.plan, reply: soFar.reply, pending: soFar.pending, provider });
+      }
+    }
+    program += decoder.decode();
+    const read = readPlan(program);
+    if (read.ok && (read.plan.cards.length > 0 || read.reply.length > 0)) {
+      return { ok: true, plan: read.plan, reply: read.reply, program: unfence(program), provider: provider ?? undefined, model };
+    }
+    return { ok: false, error: "Couldn't make sense of that. Try again." };
+  } catch {
+    return { ok: false, error: "Couldn't reach the planner. Check your connection and try again." };
+  }
+}
+
+/**
+ * Turn a pasted group chat into cards. What each person said comes back as
+ * quoted suggestions on the cards, which count only once they confirm.
+ */
+export function importChat(chat: string, group: Group, onProgress?: (p: Progress) => void): Promise<Streamed> {
+  const date = new Date();
+  return streamProgram(
+    "/api/import",
+    {
+      chat: chat.trim().slice(-16_000),
+      members: group.members.map((m) => m.short),
+      nowLocal: nowLocal(date),
+      utcOffset: utcOffset(date),
+      currency: group.currency,
+    },
+    onProgress,
+    70_000,
+  );
+}
+
+/** Read a photo of a bill into one Bill card, line by line. */
+export function readReceipt(image: string, group: Group, onProgress?: (p: Progress) => void): Promise<Streamed> {
+  return streamProgram("/api/receipt", { image, members: group.members.map((m) => m.short), currency: group.currency }, onProgress, 80_000);
+}
+
+/** A photo made small enough to send: the longest side at most `max` pixels, as a JPEG data URL. */
+export async function shrinkPhoto(file: Blob, max = 1600, quality = 0.85): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("No canvas");
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
+/** Does pasted text look like a group chat ("Name: message" lines), rather than one sentence? */
+export function looksLikeChat(text: string): boolean {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 3) return false;
+  const speaker = /^(?:\[?[\d/.,: -]+(?:[AP]M)?\]?\s*(?:-\s*)?)?[^:\n]{1,40}:\s\S/i;
+  return lines.filter((l) => speaker.test(l.trim())).length >= Math.min(3, lines.length);
+}

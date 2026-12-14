@@ -1,6 +1,6 @@
 "use client";
 
-import { ClipboardList, LayoutGrid, List, Palette, Plus } from "lucide-react";
+import { ClipboardList, History, LayoutGrid, List, Palette, Plus } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { CardView } from "@/components/cards/CardView";
 import { BRAND } from "@/lib/brand";
@@ -9,9 +9,10 @@ import { blankDraft } from "@/lib/planner/materialize";
 import type { PlanDraft } from "@/lib/planner/schema";
 import { MAX_PINNED, needsYou, sections } from "@/lib/selectors";
 import { cardMessage } from "@/lib/share";
+import { SeenProvider, useSeen } from "@/lib/seen";
 import { useGroup } from "@/lib/store";
 import type { Card } from "@/lib/types";
-import { Composer } from "./Composer";
+import { Composer, type DraftOrigin } from "./Composer";
 import { DraftSheet, EditCardSheet } from "./DraftSheet";
 import { Grid } from "./Grid";
 import { BoardLookSheet, CardLookSheet } from "./LookSheets";
@@ -19,9 +20,14 @@ import { PlanView } from "./PlanView";
 import { ShareSheet } from "./ShareSheet";
 import { AddMenu, CardDetailSheet } from "./Sheets";
 
+/** What the catch-up banner asks the composer to show: no model call needed. */
+const CATCH_UP = "root = Plan(null, [], [], [c])\nc = CatchUp()";
+
 type DraftState = {
   plan: PlanDraft;
   source: "ai" | "rules" | "manual";
+  /** Made from a pasted chat or a photo of a bill. */
+  origin?: DraftOrigin;
   /** The plan as OpenUI Lang, as the planner wrote it. */
   program?: string;
   /** Which service wrote it, when a model did. */
@@ -102,8 +108,20 @@ function setCardParam(id: string | null) {
 const TOOL =
   "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold transition-colors duration-150";
 
+/** The board, with a memory of how you last saw it (for "what did I miss?"). */
 export function Board() {
+  const { group, me, now } = useGroup();
+  return (
+    <SeenProvider key={group.id} group={group} me={me} now={now}>
+      <BoardInner />
+    </SeenProvider>
+  );
+}
+
+function BoardInner() {
   const { group, me, now, links } = useGroup();
+  const seen = useSeen();
+  const [replyRequest, setReplyRequest] = useState<{ key: number; program: string } | null>(null);
   const wide = useWide();
   const [chosen, setChosen] = useState<View>(() => {
     const saved = window.localStorage.getItem(VIEW_KEY);
@@ -172,6 +190,20 @@ export function Board() {
 
   const toolbar = (
     <div className="pointer-events-none sticky top-[4.25rem] z-10 mb-3 flex items-center justify-end gap-2">
+      {!seen.dismissed && seen.changes.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setReplyRequest((r) => ({ key: (r?.key ?? 0) + 1, program: CATCH_UP }));
+            seen.dismiss();
+          }}
+          className="animate-land pointer-events-auto mr-auto inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-ink bg-white px-2.5 py-1.5 text-sm font-semibold shadow-hard-sm hover:bg-highlight"
+        >
+          <History className="h-4 w-4 text-cobalt" aria-hidden="true" />
+          {seen.changes.length} {seen.changes.length === 1 ? "thing" : "things"} since you were here
+          <span className="text-cobalt">· Catch me up</span>
+        </button>
+      )}
       {waiting > 0 && (
         <span className="pointer-events-auto hidden rounded-lg border-[1.5px] border-ink bg-highlight px-2.5 py-1.5 text-sm font-semibold sm:inline">
           {waiting} need you
@@ -298,6 +330,7 @@ export function Board() {
           setEditId(null);
           share(id);
         }}
+        replyRequest={replyRequest}
         floating={view === "board"}
       />
 
@@ -336,6 +369,7 @@ export function Board() {
           initial={draft.plan}
           source={draft.source}
           provider={draft.provider}
+          origin={draft.origin}
           onClose={closeDraft}
           onPosted={(firstId) => {
             setDraft(null);

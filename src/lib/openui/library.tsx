@@ -14,7 +14,9 @@ import {
   Pencil,
   Pin as PinIcon,
   Plus,
+  MessageSquareQuote,
   Receipt,
+  ReceiptText,
   Send,
   Square,
   ThumbsUp,
@@ -116,10 +118,11 @@ const Poll = defineComponent({
   name: spec.Poll.name,
   description: spec.Poll.description,
   props: spec.Poll.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="poll" title={props.title}>
       <Chips items={props.options} />
       {props.closesAt && <Sub>Closes {when(props.closesAt)}</Sub>}
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -128,9 +131,10 @@ const When = defineComponent({
   name: spec.When.name,
   description: spec.When.description,
   props: spec.When.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="when" title={props.title}>
       <Chips items={props.slots} />
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -154,9 +158,10 @@ const WhosIn = defineComponent({
   name: spec.WhosIn.name,
   description: spec.WhosIn.description,
   props: spec.WhosIn.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="rsvp" title={props.title}>
       <Chips items={["I'm in", "Maybe", "Can't"]} />
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -177,9 +182,10 @@ const BringList = defineComponent({
   name: spec.BringList.name,
   description: spec.BringList.description,
   props: spec.BringList.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="bring" title={props.title}>
       <Rows items={props.items} />
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -188,9 +194,10 @@ const Todos = defineComponent({
   name: spec.Todos.name,
   description: spec.Todos.description,
   props: spec.Todos.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="todos" title={props.title}>
       <Rows items={props.items} />
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -248,9 +255,10 @@ const ChipIn = defineComponent({
   name: spec.ChipIn.name,
   description: spec.ChipIn.description,
   props: spec.ChipIn.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="chipin" title={props.title}>
       <Sub>Goal: {props.goal}</Sub>
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -259,9 +267,10 @@ const Rides = defineComponent({
   name: spec.Rides.name,
   description: spec.Rides.description,
   props: spec.Rides.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="rides" title={props.title}>
       <Chips items={["I can drive", "I need a seat"]} />
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -305,9 +314,10 @@ const Question = defineComponent({
   name: spec.Question.name,
   description: spec.Question.description,
   props: spec.Question.props,
-  component: ({ props }) => (
+  component: ({ props, renderNode }) => (
     <Tile kind="question" title={props.title}>
       <Sub>Everyone answers in a few words</Sub>
+      <SaidList said={props.said} renderNode={renderNode} />
     </Tile>
   ),
 });
@@ -332,6 +342,71 @@ const PhotoWall = defineComponent({
       {props.prompt && <Sub>{props.prompt}</Sub>}
     </Tile>
   ),
+});
+
+// ---------- from a pasted chat ----------
+
+/** What people already said in the chat, quoted, under the card it answers. */
+function SaidList({ said, renderNode }: { said?: unknown[] | null; renderNode: (node: unknown) => ReactNode }) {
+  if (!Array.isArray(said) || said.length === 0) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-dashed border-ink/35 bg-white/65 px-2 py-1.5">
+      <p className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-ink/60">
+        <MessageSquareQuote className="h-3 w-3" aria-hidden="true" />
+        From the chat · each person confirms
+      </p>
+      <ul className="mt-1 space-y-1">{renderNode(said)}</ul>
+    </div>
+  );
+}
+
+const Said = defineComponent({
+  name: spec.Said.name,
+  description: spec.Said.description,
+  props: spec.Said.props,
+  component: ({ props }) => (
+    <li className="text-xs leading-snug">
+      <b>{props.who}</b> <span className="rounded bg-highlight px-1 font-semibold">{props.answer}</span>{" "}
+      {props.quote && <span className="italic text-ink/65">“{props.quote}”</span>}
+    </li>
+  ),
+});
+
+// ---------- a bill ----------
+
+const BillLine = defineComponent({
+  name: spec.BillLine.name,
+  description: spec.BillLine.description,
+  props: spec.BillLine.props,
+  component: ({ props }) => (
+    <li className="flex items-baseline justify-between gap-2 text-sm">
+      <span>{props.label}</span>
+      <span className="font-mono text-xs font-bold tabular-nums">{Number.isFinite(props.amount) ? props.amount.toFixed(2) : "…"}</span>
+    </li>
+  ),
+});
+
+const Bill = defineComponent({
+  name: spec.Bill.name,
+  description: spec.Bill.description,
+  props: spec.Bill.props,
+  component: ({ props, renderNode }) => {
+    const lines = Array.isArray(props.items) ? props.items.length : 0;
+    return (
+      <Tile kind="bill" title={props.title}>
+        {props.place && <Sub>{props.place}</Sub>}
+        <ul className="mt-2 space-y-1">{renderNode(props.items)}</ul>
+        {lines > 0 && (
+          <p className="mt-2 flex justify-between border-t border-dashed border-ink/30 pt-1.5 text-xs text-ink/70">
+            <span>
+              {lines} {lines === 1 ? "item" : "items"} · everyone taps what they had
+            </span>
+            {typeof props.total === "number" ? <b className="font-mono tabular-nums">Total {props.total.toFixed(2)}</b> : null}
+          </p>
+        )}
+      </Tile>
+    );
+  },
 });
 
 // ---------- answers ----------
@@ -601,10 +676,19 @@ const SetUpi = command(spec.SetUpi, (p) => (
   </AnswerChip>
 ));
 
+const HadItem = command(spec.HadItem, (p) => (
+  <ItemChip cardId={p.cardId} itemId={p.itemId} verb="I had" icon={<ReceiptText className={I} aria-hidden="true" />} />
+));
+const PaidBill = command(spec.PaidBill, (p) => (
+  <AnswerChip icon={<Receipt className={I} aria-hidden="true" />} cardId={p.cardId}>
+    I paid the bill
+  </AnswerChip>
+));
+
 const COMMANDS = [
   PickSlots, NoSlots, Spin, Tick, Release, AddExpense, MarkCheckIn, OfferRide, JoinRide, LeaveRide,
   CloseCard, Pin, RemoveCard, Recolor, Rename, AddOption, MoveCard, FocusCard, ShareCard, ShowView,
-  SetCurrency, RenameGroup, SetLook, SetUpi,
+  SetCurrency, RenameGroup, SetLook, SetUpi, HadItem, PaidBill,
 ];
 
 // ---------- the root ----------
@@ -652,7 +736,7 @@ export const rollcallLibrary = createLibrary({
   id: "rollcall@1.0.0",
   components: [
     Plan, Poll, When, Wheel, WhosIn, Countdown, BringList, Todos, Itinerary, Stop, SplitCosts, Expense,
-    ChipIn, Rides, Place, LinkCard, Note, Question, CheckIn, PhotoWall,
+    ChipIn, Rides, Place, LinkCard, Note, Question, CheckIn, PhotoWall, Bill, BillLine, Said,
     Vote, Rsvp, Claim, AddItem, Reply, Ack, Pledge,
     ...COMMANDS,
     ...REPLY_VIEWS,

@@ -1,6 +1,6 @@
 import { addDays, atTime, dayKey, HOUR } from "../time";
-import type { Card, Group, MemberId } from "../types";
-import type { Draft, DraftKind, PlanDraft } from "./schema";
+import type { Card, Group, Member, MemberId, Suggestion } from "../types";
+import type { Draft, DraftKind, PlanDraft, Said } from "./schema";
 
 /**
  * Turn a draft into real cards. This is where code, not the model, decides
@@ -52,6 +52,89 @@ export function cleanUrl(raw: string): string | null {
   }
 }
 
+/**
+ * The member a name in a chat refers to: their first name or full name, any
+ * case. "Me", "I" and "You" are whoever is posting.
+ */
+export function memberNamed(members: Member[], name: string | null | undefined, actor?: MemberId): Member | undefined {
+  const key = (name ?? "").trim().toLowerCase().replace(/[^\p{L}\p{N} .'-]/gu, "");
+  if (!key) return undefined;
+  if (actor && ["me", "i", "you", "myself"].includes(key)) return members.find((m) => m.id === actor);
+  return (
+    members.find((m) => m.short.toLowerCase() === key || m.name.toLowerCase() === key) ??
+    members.find((m) => m.name.toLowerCase().split(" ")[0] === key.split(" ")[0])
+  );
+}
+
+const RSVP_WORDS: Record<string, "in" | "maybe" | "out"> = {
+  in: "in", yes: "in", going: "in", coming: "in",
+  maybe: "maybe", "not sure": "maybe",
+  out: "out", no: "out", "can't": "out", cant: "out", not: "out",
+};
+
+/** A ride answer in words: "drive", "drive 3", or "ride with Sam". */
+export function rideWords(answer: string): { drive: number } | { with: string } | null {
+  const text = answer.trim().toLowerCase();
+  const drive = text.match(/^(?:drive|driving|can drive|i can drive)(?:\D*(\d))?/);
+  if (drive) return { drive: drive[1] ? Math.min(8, Math.max(1, Number(drive[1]))) : 3 };
+  const ride = text.match(/^(?:ride|riding|seat)(?: with| in)? (.+?)(?:'s car)?$/);
+  return ride ? { with: ride[1] } : null;
+}
+
+/**
+ * What people said in the chat, checked against the card it is about: a known
+ * member, and an answer this card can take. Everything else is dropped. These
+ * stay suggestions; they never count until each person confirms their own.
+ */
+export function suggestionsFor(card: Card, said: Said[] | undefined, members: Member[], actor: MemberId): Suggestion[] | undefined {
+  if (!said?.length) return undefined;
+  const out: Suggestion[] = [];
+  const label = (list: { label: string }[], answer: string) =>
+    list.find((o) => o.label.toLowerCase() === answer.trim().toLowerCase())?.label;
+  for (const s of said.slice(0, 24)) {
+    const who = memberNamed(members, s.who, actor);
+    const quote = tidy(s.quote, 240);
+    if (!who || !quote) continue;
+    let answer: string | undefined;
+    switch (card.kind) {
+      case "poll":
+        answer = label(card.options, s.answer);
+        break;
+      case "when":
+        answer = label(card.slots, s.answer);
+        break;
+      case "rsvp":
+        answer = RSVP_WORDS[s.answer.trim().toLowerCase()];
+        break;
+      case "bring":
+        // Something not on the list yet is fine: confirming adds it.
+        answer = label(card.items, s.answer) ?? (tidy(s.answer, 60) || undefined);
+        break;
+      case "todos":
+        answer = label(card.items, s.answer);
+        break;
+      case "rides":
+        answer = rideWords(s.answer) ? tidy(s.answer, 60) : undefined;
+        break;
+      case "question":
+        answer = tidy(s.answer, 120) || undefined;
+        break;
+      case "chipin": {
+        const amount = Number(s.answer.replace(/[^\d.]/g, ""));
+        answer = Number.isFinite(amount) && amount > 0 ? String(amount) : undefined;
+        break;
+      }
+    }
+    if (!answer) continue;
+    // One answer per person, except where a card takes several (times, items).
+    const several = card.kind === "when" || card.kind === "bring" || card.kind === "todos";
+    const same = out.findIndex((o) => o.who === who.id && (!several || o.answer === answer));
+    if (same >= 0) out.splice(same, 1);
+    out.push({ who: who.id, answer, quote });
+  }
+  return out.length ? out : undefined;
+}
+
 /** Why a draft can't be posted yet, or null if it's fine. Shown in the preview. */
 export function draftProblem(draft: Draft, now: number): string | null {
   if (!draft.title.trim()) return "Give it a title";
@@ -77,6 +160,8 @@ export function draftProblem(draft: Draft, now: number): string | null {
       return cleanUrl(draft.url) ? null : "Add a web address, like example.com";
     case "chipin":
       return Number.isFinite(draft.goal) && draft.goal > 0 ? null : "Set how much to collect";
+    case "bill":
+      return draft.items.some((i) => i.label.trim() && Number.isFinite(i.amount) && i.amount > 0) ? null : "Add at least one item with a price";
     default:
       return null;
   }
@@ -109,6 +194,7 @@ export function materialize(plan: PlanDraft, ctx: MaterializeContext): Card[] {
       createdAt: now,
     };
 
+    const before = cards.length;
     switch (draft.kind) {
       case "poll":
         cards.push({
@@ -198,22 +284,15 @@ export function materialize(plan: PlanDraft, ctx: MaterializeContext): Card[] {
           kind: "split",
           expenses: draft.expenses
             .filter((e) => e.label.trim() && Number.isFinite(e.amount) && e.amount > 0)
+            // Paid by someone who isn't in the group: left out, never put on whoever is posting.
+            .filter((e) => !e.paidBy || memberNamed(group.members, e.paidBy, actor))
             .slice(0, 12)
-            .map((e) => {
-              const payer = e.paidBy
-                ? group.members.find(
-                    (m) =>
-                      m.short.toLowerCase() === e.paidBy!.toLowerCase() ||
-                      m.name.toLowerCase() === e.paidBy!.toLowerCase(),
-                  )
-                : undefined;
-              return {
-                id: newId(),
-                by: payer?.id ?? actor,
-                label: tidy(e.label, 60),
-                cents: Math.round(e.amount * 100),
-              };
-            }),
+            .map((e) => ({
+              id: newId(),
+              by: e.paidBy ? memberNamed(group.members, e.paidBy, actor)!.id : actor,
+              label: tidy(e.label, 60),
+              cents: Math.round(e.amount * 100),
+            })),
         });
         break;
 
@@ -274,6 +353,29 @@ export function materialize(plan: PlanDraft, ctx: MaterializeContext): Card[] {
           pledges: {},
         });
         break;
+
+      case "bill": {
+        const items = draft.items
+          .filter((i) => i.label.trim() && Number.isFinite(i.amount) && i.amount >= 0)
+          .slice(0, 60)
+          .map((i) => ({ id: newId(), label: tidy(i.label, 80), cents: Math.min(100_000_00, Math.round(i.amount * 100)), by: [] }));
+        const extra = Number.isFinite(draft.extra) ? Math.max(0, Math.round(draft.extra * 100)) : 0;
+        cards.push({
+          ...base,
+          kind: "bill",
+          items,
+          extraCents: Math.min(100_000_00, extra),
+          paidBy: memberNamed(group.members, draft.paidBy, actor)?.id,
+          place: draft.place ? tidy(draft.place, 120) || undefined : undefined,
+        });
+        break;
+      }
+    }
+    // What people already said in the chat rides along as suggestions, never as answers.
+    if (cards.length > before && "said" in draft) {
+      const made = cards[cards.length - 1];
+      const fromChat = suggestionsFor(made, draft.said, group.members, actor);
+      if (fromChat) cards[cards.length - 1] = { ...made, fromChat };
     }
   }
   return cards;
@@ -316,5 +418,7 @@ export function blankDraft(kind: DraftKind, now: number): Draft {
       return { kind, title: "" };
     case "chipin":
       return { kind, title: "", goal: 50 };
+    case "bill":
+      return { kind, title: "Dinner bill", items: [{ label: "", amount: 0 }], extra: 0, paidBy: null, place: null };
   }
 }

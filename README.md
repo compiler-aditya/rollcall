@@ -24,9 +24,9 @@ clock = Countdown("Saturday dinner", "2026-12-19T19:00:00+05:30", null)
 
 | Piece | What it does | Where |
 |---|---|---|
-| Component library | All 17 kinds of card, plus 7 answers on open cards ("I'm in", "vote tacos"), defined once with `defineComponent` and `createLibrary`. | `src/lib/openui/spec.ts` |
+| Component library | All 18 kinds of card, 7 answers, 26 commands, 9 reply views and `Said` (what someone wrote in a pasted chat), defined once with `defineComponent` and `createLibrary`. | `src/lib/openui/spec.ts` |
 | System prompt | Generated from that library with `generateSystemPrompt`, so the model can only ask for cards that exist. | `src/lib/openui/spec.ts` |
-| Inference | **Nebius Token Factory** first (`deepseek-ai/DeepSeek-V4.1-Flash-1017` by default), **OpenUI Gateway** second. Both stream; the Worker passes the model's words straight through. | `worker/src/plan.ts` |
+| Inference | **Nebius Token Factory** first (`deepseek-ai/DeepSeek-V4.1-Flash-1017` for sentences and pasted chats, `google/gemma-3-27b-it` then `nvidia/Nemotron-3.5-Super-VL` for photos of bills), **OpenUI Gateway** second. All stream; the Worker passes the model's words straight through. | `worker/src/plan.ts` |
 | Streaming parse | The browser parses the half-received program on every chunk with `createParser`. A card appears the moment its line is complete, and the cards still to come show as "writing the next card". | `src/lib/planner/client.ts`, `src/lib/openui/codec.ts` |
 | Rendering | OpenUI's `<Renderer>` draws the plan with Rollcall's own card components, both while it streams and in the preview you check before posting. Edit a field and the preview is re-drawn from the new OpenUI Lang. | `src/lib/openui/library.tsx`, `Composer.tsx`, `DraftSheet.tsx` |
 | One pipeline | The built-in rules planner (used when no key is set) writes its result as OpenUI Lang too, so the same parser and renderer handle both. | `planToOpenUI` in `src/lib/openui/codec.ts` |
@@ -51,12 +51,32 @@ A view only names a card. Every name, count and amount on screen is read from th
 
 Replies are interactive. Buttons fire OpenUI actions (`useTriggerAction`), which the composer turns into ordinary board actions after checking them: vote from the tally, answer from the headcount, take an unclaimed item, copy a nudge for the chat, or jump to the card. With no key, a built-in matcher handles the common questions through the same pipeline.
 
+## Burn the chat: paste a group chat, get the board
+
+Paste a messy WhatsApp, Telegram or iMessage chat (or tap **Turn a chat into a board**). Nebius reads it and writes the board the chat was trying to be: the dates, the options, rides, costs and who brings what. What each person already said comes along as a quote on the card it answers:
+
+```
+weekend = When("Which weekend works for Goa?", ["Sat 9 Jan", "Sat 16 Jan"], null, [w1, w2])
+w1 = Said("Jordan", "Sat 16 Jan", "16th works for me, 9th I have a wedding")
+w2 = Said("Leo", "Sat 9 Jan", "9th pls, 16th is my sister's thing")
+```
+
+**Nobody's answer is filled in for them.** A `Said` becomes a suggestion on the card, attributed to a real member and quoted in their own words, and it only counts once that person taps "That's right" (or goes away with "Not what I meant"). Names that aren't in the group are left out and listed, and money "someone" paid is never put on whoever pasted the chat. The server's rule that a posted card carries no answers still holds.
+
+## Snap the bill: a photo becomes an itemised split
+
+Tap the camera (or **Split a bill from a photo**). A vision model on Nebius Token Factory (`google/gemma-3-27b-it`, with `nvidia/Nemotron-3.5-Super-VL` as a fallback) reads every line into a `Bill` card. Models misread printed numbers far less often than they add them up, so the model copies the printed grand total and the app works out tax, service and tip from it. You check the lines in the preview, then everyone taps what they had: shared items are split between everyone on them, tax and tip follow what each person had, and the cents always add up (`billSummary` in `src/lib/selectors.ts`). Whoever paid gets paid back, with UPI in rupee groups. "I had the pad thai" and "I paid the bill" work by voice too.
+
+## Catch me up
+
+Rollcall remembers the board as you last saw it (in your browser only). Come back and a banner says how much changed; tap it, or ask "what did I miss?", for a live `CatchUp` view of what everyone else did: votes, RSVPs, claims, costs, new cards. It works out loud in voice mode.
+
 ## What works today
 
 - **No landing page.** Opening the site puts you straight on a working board.
 - **A board that fits any screen.** Cards flow into as many columns as there is room for: six on a wide monitor, three on a laptop, one list on a phone. Nothing ever scrolls sideways. Drag a card onto another to rearrange them, and the whole group sees the same order.
 - **Shared groups with no sign-in.** Start a group and you get a private link. Anyone you send it to types a name and is in. Changes show up on everyone's screen at once.
-- **17 kinds of cards**: poll, when works, wheel, who's in, countdown, bring list, to-dos, itinerary, split costs, chip in, rides, place, note, link, question, check-in, photo wall.
+- **18 kinds of cards**: poll, when works, wheel, who's in, countdown, bring list, to-dos, itinerary, split costs, split a bill, chip in, rides, place, note, link, question, check-in, photo wall.
 - **Say it or type it.** One sentence makes the cards. A single card is posted straight away with an Undo. The same bar answers cards that are already there: "I'm in for Saturday", "vote tacos", "I'll bring drinks".
 - **Voice mode.** Press the microphone and just talk. Anything you can tap, you can say: "I'm in", "the 19th works", "bought the firewood", "check me in", "spin the wheel", "I paid 40 for gas", "I'll ride with Jordan", "close the poll", "pin the cabin rules", "delete the movie poll" (with Undo), "show the list", "make the board blue". Several in one sentence work too. Questions ("who hasn't answered?") are answered out loud from the live board. It keeps listening until you say "stop". Works in Chrome, Edge and Safari (Safari needs Dictation turned on).
 - **Quick to add and change.** A searchable menu of card kinds, an editor you can drive from the keyboard, and a pencil on every card to edit it after it's posted. Answers people already gave are kept.

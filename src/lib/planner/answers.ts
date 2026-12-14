@@ -3,7 +3,8 @@ import { isCurrency, money, UPI_ID } from "../money";
 import type { ActionBody } from "../reducer";
 import { checkinDays, isClosed, isDone, MAX_PINNED } from "../selectors";
 import { dayKey } from "../time";
-import type { Card, Group, MemberId } from "../types";
+import { rideWords } from "./materialize";
+import type { Card, Group, MemberId, Suggestion } from "../types";
 import type { Answer, BoardCard } from "./schema";
 
 /**
@@ -48,6 +49,14 @@ export function boardFor(group: Group, now: number, me?: MemberId): BoardCard[] 
           taken: Boolean(i.by),
           done: i.done,
           mine: me ? i.by === me : undefined,
+        }));
+        break;
+      case "bill":
+        base.options = card.items.map((i) => ({
+          id: i.id,
+          label: `${i.label}, ${money(i.cents, group.currency)}`.slice(0, 80),
+          taken: i.by.length > 0,
+          mine: me ? i.by.includes(me) : undefined,
         }));
         break;
       case "rides": {
@@ -426,9 +435,70 @@ export function answersToActions(
         said.push("Your UPI ID is saved");
         break;
       }
+      case "had": {
+        const card = find(answer.cardId, "bill");
+        const item = card?.items.find((i) => i.id === answer.itemId);
+        if (!card || !item) break;
+        actions.push({ type: "bill.toggle", cardId: card.id, itemId: item.id });
+        said.push(item.by.includes(me) ? `${item.label} is off your share` : `${item.label} is on your share`);
+        break;
+      }
+      case "paid_bill": {
+        const card = find(answer.cardId, "bill");
+        if (!card) break;
+        if (card.paidBy !== me) actions.push({ type: "bill.paid", cardId: card.id });
+        said.push(`You paid ${card.title}`);
+        break;
+      }
     }
   }
   return { actions, said, effects };
+}
+
+/**
+ * The answer a chat suggestion stands for, on the card as it is now. Null when
+ * it no longer fits (the option was renamed, the car is full): then the person
+ * answers by hand. Used when someone taps Confirm on what they said.
+ */
+export function suggestionToAnswer(card: Card, s: Suggestion, group: Group): Answer | null {
+  const same = (a: string) => a.trim().toLowerCase() === s.answer.trim().toLowerCase();
+  switch (card.kind) {
+    case "poll": {
+      const option = card.options.find((o) => same(o.label));
+      return option ? { do: "vote", cardId: card.id, optionId: option.id } : null;
+    }
+    case "when": {
+      const slot = card.slots.find((o) => same(o.label));
+      return slot ? { do: "pick_slots", cardId: card.id, slotIds: [slot.id] } : null;
+    }
+    case "rsvp":
+      return s.answer === "in" || s.answer === "maybe" || s.answer === "out" ? { do: "rsvp", cardId: card.id, value: s.answer } : null;
+    case "bring": {
+      const item = card.items.find((i) => same(i.label));
+      if (item) return item.by ? null : { do: "claim", cardId: card.id, itemId: item.id };
+      return { do: "add_item", cardId: card.id, label: s.answer, claim: true };
+    }
+    case "todos": {
+      const item = card.items.find((i) => same(i.label));
+      return item && !item.by ? { do: "claim", cardId: card.id, itemId: item.id } : null;
+    }
+    case "rides": {
+      const ride = rideWords(s.answer);
+      if (!ride) return null;
+      if ("drive" in ride) return { do: "offer_ride", cardId: card.id, seats: ride.drive, from: null };
+      const driver = group.members.find((m) => m.short.toLowerCase() === ride.with.trim().toLowerCase());
+      const car = driver && card.rides.find((r) => r.driver === driver.id && r.riders.length < r.seats);
+      return car ? { do: "join_ride", cardId: card.id, rideId: car.id } : null;
+    }
+    case "question":
+      return { do: "answer", cardId: card.id, text: s.answer };
+    case "chipin": {
+      const amount = Number(s.answer);
+      return Number.isFinite(amount) && amount > 0 ? { do: "pledge", cardId: card.id, amount } : null;
+    }
+    default:
+      return null;
+  }
 }
 
 const STOP = new Set("a an the for to of in on at and or is are i im i'm ill i'll me my we our us it this that with who whos who's what".split(" "));
@@ -464,7 +534,7 @@ const KIND_WORDS: Record<Card["kind"], string[]> = {
   bring: ["bring", "potluck"],
   todos: ["todo", "todos", "tasks", "checklist"],
   itinerary: ["itinerary", "agenda", "schedule"],
-  split: ["costs", "expenses", "split", "bill"],
+  split: ["costs", "expenses", "split"],
   chipin: ["chip", "gift", "collection", "fund"],
   rides: ["rides", "ride", "carpool", "cars"],
   place: ["place", "location", "address", "map"],
@@ -473,6 +543,7 @@ const KIND_WORDS: Record<Card["kind"], string[]> = {
   question: ["question"],
   checkin: ["challenge", "streak", "checkin"],
   photos: ["photos", "photo", "pictures"],
+  bill: ["bill", "receipt", "check", "tab"],
 };
 
 /**

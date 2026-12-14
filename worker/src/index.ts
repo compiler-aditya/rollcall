@@ -1,5 +1,5 @@
 import { GROUP_ID, newGroup } from "../../src/lib/live/wire";
-import { plan, type PlannerEnv } from "./plan";
+import { importChat, plan, readReceipt, type PlannerEnv } from "./plan";
 
 export { GroupRoom } from "./group-room";
 
@@ -10,6 +10,8 @@ export { GroupRoom } from "./group-room";
  *   POST /api/groups          start a group, returns its secret id
  *   GET  /api/groups/:id/ws   open a live connection to a group
  *   POST /api/plan            draft cards from a sentence, streamed as OpenUI Lang (AI, optional)
+ *   POST /api/import          turn a pasted group chat into cards, with what people said (AI)
+ *   POST /api/receipt         read a photo of a bill into an itemised Bill card (AI, vision)
  *
  * There are no accounts. Knowing a group's id is what lets you in, so ids are
  * long, random and never listed anywhere.
@@ -62,7 +64,8 @@ export default {
     // Nobody signs in, so the caller's address is the only thing there is to limit on.
     const who = request.headers.get("CF-Connecting-IP") ?? "unknown";
 
-    if (url.pathname === "/api/groups" || url.pathname === "/api/plan") {
+    const ai = url.pathname === "/api/plan" || url.pathname === "/api/import" || url.pathname === "/api/receipt";
+    if (url.pathname === "/api/groups" || ai) {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     }
@@ -88,16 +91,22 @@ export default {
       return json({ id }, 201);
     }
 
-    if (url.pathname === "/api/plan") {
+    if (ai) {
       // The model costs money per call, so this is limited more tightly.
       const { success } = await env.PLAN_LIMIT.limit({ key: who });
-      if (!success) return json({ plan: null, source: "rules" });
-      // Streams OpenUI Lang as the model writes it, or answers JSON when there is no AI.
-      return plan(request, env as Env & PlannerEnv, {
+      if (!success) {
+        return url.pathname === "/api/plan" ? json({ plan: null, source: "rules" }) : json({ error: "Too many in a row. Try again in a minute." }, 429);
+      }
+      const streamHeaders = {
         ...headers,
         // Lets the page read which planner answered when it runs on another port in development.
         "Access-Control-Expose-Headers": "x-rollcall-planner, x-rollcall-model",
-      });
+      };
+      const plannerEnv = env as Env & PlannerEnv;
+      // Each streams OpenUI Lang as the model writes it.
+      if (url.pathname === "/api/import") return importChat(request, plannerEnv, streamHeaders);
+      if (url.pathname === "/api/receipt") return readReceipt(request, plannerEnv, streamHeaders);
+      return plan(request, plannerEnv, streamHeaders);
     }
 
     const match = /^\/api\/groups\/([^/]+)\/ws$/.exec(url.pathname);
