@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowUp, AudioLines, LoaderCircle, Mic, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, AudioLines, LoaderCircle, Mic, MicOff, Sparkles, Square, X } from "lucide-react";
 import { Renderer } from "@openuidev/react-lang";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { BRAND } from "@/lib/brand";
 import { currencyOf } from "@/lib/money";
 import { BoardLookup, rollcallLibrary, type OpenCard } from "@/lib/openui/library";
 import { REPLY_ACTION } from "@/lib/openui/replies";
 import { cardMessage, groupNudge, withLink } from "@/lib/share";
-import { answersToActions, boardFor } from "@/lib/planner/answers";
+import { answersToActions, boardFor, type BoardEffect } from "@/lib/planner/answers";
+import { speakReply } from "@/lib/planner/speak";
 import { understand, type Progress } from "@/lib/planner/client";
 import { materialize } from "@/lib/planner/materialize";
 import type { PlanDraft } from "@/lib/planner/schema";
@@ -30,6 +31,9 @@ function suggestions(code: string | undefined): string[] {
   ];
 }
 
+/** The time when a sentence is acted on. Only called from event handlers, never while rendering. */
+const clock = () => Date.now();
+
 /** "Voted Tacos. Posted: Who's driving?" Each part ends in a full stop unless it already ends a sentence. */
 function sentences(parts: string[]): string {
   return parts.map((p) => (/[.?!]$/.test(p) ? p : `${p}.`)).join(" ");
@@ -42,12 +46,21 @@ function sentences(parts: string[]): string {
 export function Composer({
   onDraft,
   onPosted,
+  onView,
+  onOpen,
+  onShare,
   floating = false,
 }: {
   /** A whole plan (several cards) that was typed opens as a preview first. */
   onDraft: (draft: { plan: PlanDraft; source: "ai" | "rules"; program?: string; provider?: string }) => void;
   /** A card that was posted straight away. This says which one. */
   onPosted: (cardId: string) => void;
+  /** "Show the list": switch the board view. */
+  onView: (view: "board" | "list" | "plan") => void;
+  /** "Show me the cabin rules": open a card on its own. */
+  onOpen: (cardId: string) => void;
+  /** "Send the poll to the chat": open the share sheet for a card. */
+  onShare: (cardId: string) => void;
   /** On the board the bar floats with nothing behind it. In the list it sits on a fade. */
   floating?: boolean;
 }) {
@@ -123,11 +136,12 @@ export function Composer({
    */
   const handle = async (sentence: string, spoken: boolean): Promise<string> => {
     setAnswer(null);
-    const result = await understand(sentence, group, setLive);
+    const result = await understand(sentence, group, setLive, me);
     setLive(null);
-    const done = answersToActions(group, me, result.answers, newId);
+    const done = answersToActions(group, me, result.answers, newId, clock());
     done.actions.forEach(dispatch);
     const said = [...done.said];
+    const undo = applyEffects(done.effects);
 
     const drafts = result.plan.cards;
     if (drafts.length > 1 && !spoken) {
@@ -136,7 +150,7 @@ export function Composer({
       return said.length ? `${sentences(said)} Check the ${drafts.length} cards.` : `Check the ${drafts.length} cards.`;
     }
     if (drafts.length > 0) {
-      const cards = materialize(result.plan, { group, actor: me, now: Date.now(), newId });
+      const cards = materialize(result.plan, { group, actor: me, now: clock(), newId });
       if (cards.length > 0) {
         dispatch({ type: "cards.post", cards });
         onPosted(cards[0].id);
@@ -155,9 +169,17 @@ export function Composer({
 
     if (result.reply.length > 0) {
       // A question about the board: the answer is drawn above the bar, from live data.
+      // Out loud, the same live data is read as sentences.
       setAnswer({ program: result.program, provider: result.provider });
-      said.push("Here's what the board says");
-      return sentences(said);
+      // Commands carried out are already confirmed out loud, so the model's own summary line is skipped.
+      const spokenReply = speakReply(
+        said.length ? result.reply.filter((block) => block.view !== "say") : result.reply,
+        group,
+        me,
+        clock(),
+      );
+      if (said.length) toast(sentences(said), undo);
+      return [said.length ? sentences(said) : "", spokenReply].filter(Boolean).join(" ") || "Here's what the board says.";
     }
 
     if (said.length === 0) {
@@ -165,8 +187,31 @@ export function Composer({
       toast(sorry);
       return sorry;
     }
-    toast(sentences(said));
+    toast(sentences(said), undo);
     return sentences(said);
+  };
+
+  /**
+   * Things the board should show rather than change: a view, a card, the
+   * share sheet. A removed card comes with an Undo that puts it back where it was.
+   */
+  const applyEffects = (effects: BoardEffect[]) => {
+    const removed: Array<{ card: Extract<BoardEffect, { type: "removed" }>["card"]; beforeId: string | null }> = [];
+    for (const effect of effects) {
+      if (effect.type === "view") onView(effect.view);
+      else if (effect.type === "focus") onOpen(effect.cardId);
+      else if (effect.type === "share") onShare(effect.cardId);
+      else if (effect.type === "removed") removed.push({ card: effect.card, beforeId: effect.beforeId });
+    }
+    if (removed.length === 0) return undefined;
+    return {
+      label: "Undo",
+      run: () =>
+        removed.forEach(({ card, beforeId }) => {
+          dispatch({ type: "cards.post", cards: [card] });
+          dispatch({ type: "card.move", cardId: card.id, beforeId });
+        }),
+    };
   };
 
   const submit = async (value: string) => {
@@ -181,8 +226,8 @@ export function Composer({
     }
   };
 
-  const onProblem = useCallback((message: string) => toast(message), [toast]);
-  const voice = useVoice((sentence) => handle(sentence, true), onProblem);
+  // A voice problem is shown above the bar until it is dismissed, not as a toast: it often needs a settings change.
+  const voice = useVoice((sentence) => handle(sentence, true));
   const working = busy || voice.busy;
 
   return (
@@ -192,7 +237,7 @@ export function Composer({
       }`}
     >
       <div className="pointer-events-auto mx-auto max-w-xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        {voice.active ? (
+        {voice.active && (
           <div
             className="animate-land mb-2 rounded-2xl border-[1.5px] border-ink bg-ink px-4 py-3 text-white shadow-hard"
             role="status"
@@ -215,11 +260,29 @@ export function Composer({
               <p className="mt-1 text-sm text-highlight">{voice.last.reply}</p>
             )}
             <p className="mt-2 text-xs text-white/60">
-              Try &ldquo;I&apos;m in for Saturday&rdquo; or &ldquo;poll: pizza or tacos&rdquo;. Say &ldquo;stop&rdquo; to
-              finish.
+              Anything you can tap, you can say: &ldquo;I&apos;m in&rdquo;, &ldquo;check me in&rdquo;, &ldquo;spin the
+              wheel&rdquo;, &ldquo;who hasn&apos;t answered?&rdquo;. Say &ldquo;stop&rdquo; to finish.
             </p>
           </div>
-        ) : live ? (
+        )}
+        {!voice.active && voice.problem && (
+          <div
+            className="animate-land mb-2 flex items-start gap-3 rounded-2xl border-[1.5px] border-ink bg-white px-4 py-3 text-sm shadow-hard"
+            role="alert"
+          >
+            <MicOff className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+            <p className="flex-1 leading-snug">{voice.problem}</p>
+            <button
+              type="button"
+              onClick={voice.dismissProblem}
+              aria-label="Dismiss"
+              className="-m-1 rounded-full p-1 text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {live ? (
           <div
             className="animate-land mb-2 max-h-[46vh] overflow-y-auto rounded-2xl border-[1.5px] border-ink bg-cream p-3 shadow-hard"
             role="status"
@@ -274,7 +337,7 @@ export function Composer({
               />
             </BoardLookup>
           </div>
-        ) : (
+        ) : voice.active ? null : (
           <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-2">
             {suggestions(group.currency).map((s) => (
               <button

@@ -111,6 +111,37 @@ export const answerSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("answer"), cardId: z.string(), text: z.string() }),
   z.object({ do: z.literal("ack"), cardId: z.string() }),
   z.object({ do: z.literal("pledge"), cardId: z.string(), amount: z.number().describe("Dollars") }),
+
+  // Everything else a person can do on the board by tapping, so voice can do it too.
+  z.object({ do: z.literal("pick_slots"), cardId: z.string(), slotIds: z.array(z.string()).max(12) }),
+  z.object({ do: z.literal("no_slots"), cardId: z.string() }),
+  z.object({ do: z.literal("spin"), cardId: z.string() }),
+  z.object({ do: z.literal("tick"), cardId: z.string(), itemId: z.string(), done: z.boolean() }),
+  z.object({ do: z.literal("release"), cardId: z.string(), itemId: z.string() }),
+  z.object({ do: z.literal("expense"), cardId: z.string(), label: z.string(), amount: z.number() }),
+  z.object({ do: z.literal("checkin"), cardId: z.string() }),
+  z.object({ do: z.literal("offer_ride"), cardId: z.string(), seats: z.number(), from: z.string().nullable() }),
+  z.object({ do: z.literal("join_ride"), cardId: z.string(), rideId: z.string() }),
+  z.object({ do: z.literal("leave_ride"), cardId: z.string() }),
+  z.object({ do: z.literal("close"), cardId: z.string() }),
+  z.object({ do: z.literal("pin"), cardId: z.string(), pinned: z.boolean() }),
+  z.object({ do: z.literal("remove"), cardId: z.string() }),
+  z.object({ do: z.literal("recolor"), cardId: z.string(), color: z.string() }),
+  z.object({ do: z.literal("rename"), cardId: z.string(), title: z.string() }),
+  z.object({ do: z.literal("add_option"), cardId: z.string(), label: z.string() }),
+  z.object({ do: z.literal("move"), cardId: z.string(), to: z.enum(["top", "bottom"]) }),
+  z.object({ do: z.literal("focus"), cardId: z.string() }),
+  z.object({ do: z.literal("share"), cardId: z.string() }),
+  z.object({ do: z.literal("view"), view: z.enum(["board", "list", "plan"]) }),
+  z.object({ do: z.literal("currency"), code: z.string() }),
+  z.object({ do: z.literal("rename_group"), name: z.string() }),
+  z.object({
+    do: z.literal("look"),
+    bg: z.string().nullable(),
+    pattern: z.string().nullable(),
+    cards: z.string().nullable(),
+  }),
+  z.object({ do: z.literal("upi"), upi: z.string() }),
 ]);
 
 export type Answer = z.infer<typeof answerSchema>;
@@ -146,7 +177,22 @@ export const boardCardSchema = z.object({
   id: z.string().max(40),
   kind: z.string().max(20),
   title: z.string().max(140),
-  options: z.array(z.object({ id: z.string().max(40), label: z.string().max(80), taken: z.boolean().optional() })).max(30).optional(),
+  options: z
+    .array(
+      z.object({
+        id: z.string().max(40),
+        label: z.string().max(80),
+        taken: z.boolean().optional(),
+        /** A to-do that is ticked off, or a ride/slot/item that is the speaker's own. */
+        done: z.boolean().optional(),
+        mine: z.boolean().optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  /** Decided, finished or past: it can still be pinned, opened, recoloured or removed. */
+  closed: z.boolean().optional(),
+  pinned: z.boolean().optional(),
 });
 
 export type BoardCard = z.infer<typeof boardCardSchema>;
@@ -162,7 +208,7 @@ export const planRequestSchema = z.object({
   /** The group's currency code, so the model reads "500" the way the group means it. */
   currency: z.string().max(3).optional(),
   /** The open cards the speaker could be answering. Left out when there are none. */
-  board: z.array(boardCardSchema).max(24).optional(),
+  board: z.array(boardCardSchema).max(40).optional(),
   /** Names of the plans on the board, e.g. "Lake trip", so a question can be about one. */
   plans: z.array(z.string().max(40)).max(12).optional(),
 });

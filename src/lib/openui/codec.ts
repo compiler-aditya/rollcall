@@ -174,11 +174,89 @@ function toAnswer(el: Element): Answer | null {
     case "Pledge":
       candidate = { do: "pledge", cardId, amount: num(p.amount) };
       break;
+    case "PickSlots":
+      candidate = { do: "pick_slots", cardId, slotIds: list(p.slotIds, 12, 60) };
+      break;
+    case "NoSlots":
+      candidate = { do: "no_slots", cardId };
+      break;
+    case "Spin":
+      candidate = { do: "spin", cardId };
+      break;
+    case "Tick":
+      candidate = { do: "tick", cardId, itemId: text(p.itemId, 60), done: p.done !== false };
+      break;
+    case "Release":
+      candidate = { do: "release", cardId, itemId: text(p.itemId, 60) };
+      break;
+    case "AddExpense":
+      candidate = { do: "expense", cardId, label: text(p.label, 60), amount: num(p.amount) };
+      break;
+    case "MarkCheckIn":
+      candidate = { do: "checkin", cardId };
+      break;
+    case "OfferRide":
+      candidate = { do: "offer_ride", cardId, seats: Number.isFinite(num(p.seats)) ? num(p.seats) : 3, from: textOrNull(p.from, 60) };
+      break;
+    case "JoinRide":
+      candidate = { do: "join_ride", cardId, rideId: text(p.rideId, 60) };
+      break;
+    case "LeaveRide":
+      candidate = { do: "leave_ride", cardId };
+      break;
+    case "CloseCard":
+      candidate = { do: "close", cardId };
+      break;
+    case "Pin":
+      candidate = { do: "pin", cardId, pinned: p.pinned !== false };
+      break;
+    case "RemoveCard":
+      candidate = { do: "remove", cardId };
+      break;
+    case "Recolor":
+      candidate = { do: "recolor", cardId, color: text(p.color, 20) };
+      break;
+    case "Rename":
+      candidate = { do: "rename", cardId, title: text(p.title, 100) };
+      break;
+    case "AddOption":
+      candidate = { do: "add_option", cardId, label: text(p.label, 60) };
+      break;
+    case "MoveCard":
+      candidate = { do: "move", cardId, to: p.to };
+      break;
+    case "FocusCard":
+      candidate = { do: "focus", cardId };
+      break;
+    case "ShareCard":
+      candidate = { do: "share", cardId };
+      break;
+    // Board-wide commands name no card.
+    case "ShowView":
+      return parsed({ do: "view", view: p.view });
+    case "SetCurrency":
+      return parsed({ do: "currency", code: text(p.code, 3) });
+    case "RenameGroup":
+      return parsed({ do: "rename_group", name: text(p.name, 60) });
+    case "SetLook":
+      return parsed({
+        do: "look",
+        bg: textOrNull(p.bg, 20),
+        pattern: textOrNull(p.pattern, 20),
+        cards: textOrNull(p.cards, 20),
+      });
+    case "SetUpi":
+      return parsed({ do: "upi", upi: text(p.upi, 120) });
     default:
       return null;
   }
   const checked = answerSchema.safeParse(candidate);
   return checked.success && cardId ? checked.data : null;
+}
+
+function parsed(candidate: unknown): Answer | null {
+  const checked = answerSchema.safeParse(candidate);
+  return checked.success ? checked.data : null;
 }
 
 function toReply(el: Element): ReplyBlock | null {
@@ -280,7 +358,7 @@ export function readPlan(program: string): ReadPlan {
 
   return {
     plan: { plan: textOrNull(root.props.name, 40), cards: cards.slice(0, 6) },
-    answers: answers.slice(0, 8),
+    answers: answers.slice(0, 10),
     reply: reply.slice(0, 5),
     pending: (result.meta?.unresolved ?? []).length,
     dropped,
@@ -354,6 +432,54 @@ function answerToOpenUI(a: Answer): string {
       return `Ack(${q(a.cardId)})`;
     case "pledge":
       return `Pledge(${q(a.cardId)}, ${a.amount})`;
+    case "pick_slots":
+      return `PickSlots(${q(a.cardId)}, ${arr(a.slotIds)})`;
+    case "no_slots":
+      return `NoSlots(${q(a.cardId)})`;
+    case "spin":
+      return `Spin(${q(a.cardId)})`;
+    case "tick":
+      return `Tick(${q(a.cardId)}, ${q(a.itemId)}, ${a.done})`;
+    case "release":
+      return `Release(${q(a.cardId)}, ${q(a.itemId)})`;
+    case "expense":
+      return `AddExpense(${q(a.cardId)}, ${q(a.label)}, ${a.amount})`;
+    case "checkin":
+      return `MarkCheckIn(${q(a.cardId)})`;
+    case "offer_ride":
+      return `OfferRide(${q(a.cardId)}, ${a.seats}, ${qn(a.from)})`;
+    case "join_ride":
+      return `JoinRide(${q(a.cardId)}, ${q(a.rideId)})`;
+    case "leave_ride":
+      return `LeaveRide(${q(a.cardId)})`;
+    case "close":
+      return `CloseCard(${q(a.cardId)})`;
+    case "pin":
+      return `Pin(${q(a.cardId)}, ${a.pinned})`;
+    case "remove":
+      return `RemoveCard(${q(a.cardId)})`;
+    case "recolor":
+      return `Recolor(${q(a.cardId)}, ${q(a.color)})`;
+    case "rename":
+      return `Rename(${q(a.cardId)}, ${q(a.title)})`;
+    case "add_option":
+      return `AddOption(${q(a.cardId)}, ${q(a.label)})`;
+    case "move":
+      return `MoveCard(${q(a.cardId)}, ${q(a.to)})`;
+    case "focus":
+      return `FocusCard(${q(a.cardId)})`;
+    case "share":
+      return `ShareCard(${q(a.cardId)})`;
+    case "view":
+      return `ShowView(${q(a.view)})`;
+    case "currency":
+      return `SetCurrency(${q(a.code)})`;
+    case "rename_group":
+      return `RenameGroup(${q(a.name)})`;
+    case "look":
+      return `SetLook(${qn(a.bg)}, ${qn(a.pattern)}, ${qn(a.cards)})`;
+    case "upi":
+      return `SetUpi(${q(a.upi)})`;
   }
 }
 

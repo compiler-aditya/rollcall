@@ -1,8 +1,30 @@
 "use client";
 
 import { createLibrary, defineComponent, useIsStreaming } from "@openuidev/react-lang";
-import { Check, Hand, MessageCircle, Plus, ThumbsUp, Vote as VoteIcon } from "lucide-react";
+import {
+  ArrowUpDown,
+  Car,
+  Check,
+  Eye,
+  Flame,
+  Hand,
+  LayoutGrid,
+  MessageCircle,
+  Palette,
+  Pencil,
+  Pin as PinIcon,
+  Plus,
+  Receipt,
+  Send,
+  Square,
+  ThumbsUp,
+  Trash2,
+  Undo2,
+  Vote as VoteIcon,
+  Wand2,
+} from "lucide-react";
 import { createContext, useContext, type ReactNode } from "react";
+import type { z } from "zod";
 import { KIND } from "../kinds";
 import { CARD_COLORS, KIND_COLOR } from "../look";
 import type { CardKind } from "../types";
@@ -414,6 +436,177 @@ const Pledge = defineComponent({
   ),
 });
 
+// ---------- commands ----------
+
+const I = "h-3.5 w-3.5";
+
+/** The label of one of a card's options (slot, item, ride), by id. */
+function useOptionLabel(cardId: string, optionId: string): string | undefined {
+  return useContext(BoardContext)(cardId)?.options?.find((o) => o.id === optionId)?.label;
+}
+
+function SlotsChip({ cardId, slotIds }: { cardId: string; slotIds: string[] }) {
+  const card = useContext(BoardContext)(cardId);
+  const labels = slotIds.map((id) => card?.options?.find((o) => o.id === id)?.label).filter(Boolean);
+  return (
+    <AnswerChip icon={<Check className={I} aria-hidden="true" />} cardId={cardId}>
+      {labels.length ? `${labels.join(", ")} works` : "Pick times"}
+    </AnswerChip>
+  );
+}
+
+function ItemChip({ cardId, itemId, verb, icon }: { cardId: string; itemId: string; verb: string; icon: ReactNode }) {
+  const label = useOptionLabel(cardId, itemId);
+  return (
+    <AnswerChip icon={icon} cardId={cardId}>
+      {verb}
+      {label ? ` ${label}` : ""}
+    </AnswerChip>
+  );
+}
+
+function RideChip({ cardId, rideId }: { cardId: string; rideId: string }) {
+  const label = useOptionLabel(cardId, rideId);
+  return (
+    <AnswerChip icon={<Car className={I} aria-hidden="true" />} cardId={cardId}>
+      Take a seat{label ? ` in ${label.split(",")[0]}` : ""}
+    </AnswerChip>
+  );
+}
+
+/** An OpenUI component for a command, drawn as a chip. Name, description and props come from spec.ts. */
+function command<T extends z.ZodObject>(
+  def: { name: string; description: string; props: T },
+  draw: (props: z.infer<T>) => ReactNode,
+) {
+  return defineComponent({
+    name: def.name,
+    description: def.description,
+    props: def.props,
+    component: ({ props }) => <>{draw(props as z.infer<T>)}</>,
+  });
+}
+
+const PickSlots = command(spec.PickSlots, (p) => <SlotsChip cardId={p.cardId} slotIds={p.slotIds ?? []} />);
+const NoSlots = command(spec.NoSlots, (p) => (
+  <AnswerChip icon={<Square className={I} aria-hidden="true" />} cardId={p.cardId}>
+    None of these work
+  </AnswerChip>
+));
+const Spin = command(spec.Spin, (p) => (
+  <AnswerChip icon={<Wand2 className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Spin the wheel
+  </AnswerChip>
+));
+const Tick = command(spec.Tick, (p) => (
+  <ItemChip
+    cardId={p.cardId}
+    itemId={p.itemId}
+    verb={p.done === false ? "Reopen" : "Done:"}
+    icon={<Check className={I} aria-hidden="true" />}
+  />
+));
+const Release = command(spec.Release, (p) => (
+  <ItemChip cardId={p.cardId} itemId={p.itemId} verb="Give back" icon={<Undo2 className={I} aria-hidden="true" />} />
+));
+const AddExpense = command(spec.AddExpense, (p) => (
+  <AnswerChip icon={<Receipt className={I} aria-hidden="true" />} cardId={p.cardId}>
+    I paid {p.amount} for {p.label}
+  </AnswerChip>
+));
+const MarkCheckIn = command(spec.MarkCheckIn, (p) => (
+  <AnswerChip icon={<Flame className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Check in today
+  </AnswerChip>
+));
+const OfferRide = command(spec.OfferRide, (p) => (
+  <AnswerChip icon={<Car className={I} aria-hidden="true" />} cardId={p.cardId}>
+    I can drive · {p.seats ?? 3} seats{p.from ? ` from ${p.from}` : ""}
+  </AnswerChip>
+));
+const JoinRide = command(spec.JoinRide, (p) => <RideChip cardId={p.cardId} rideId={p.rideId} />);
+const LeaveRide = command(spec.LeaveRide, (p) => (
+  <AnswerChip icon={<Car className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Leave the ride
+  </AnswerChip>
+));
+const CloseCard = command(spec.CloseCard, (p) => (
+  <AnswerChip icon={<Check className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Close voting
+  </AnswerChip>
+));
+const Pin = command(spec.Pin, (p) => (
+  <AnswerChip icon={<PinIcon className={I} aria-hidden="true" />} cardId={p.cardId}>
+    {p.pinned === false ? "Unpin" : "Pin"}
+  </AnswerChip>
+));
+const RemoveCard = command(spec.RemoveCard, (p) => (
+  <AnswerChip icon={<Trash2 className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Remove
+  </AnswerChip>
+));
+const Recolor = command(spec.Recolor, (p) => (
+  <AnswerChip icon={<Palette className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Colour: {p.color}
+  </AnswerChip>
+));
+const Rename = command(spec.Rename, (p) => (
+  <AnswerChip icon={<Pencil className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Rename to “{p.title}”
+  </AnswerChip>
+));
+const AddOption = command(spec.AddOption, (p) => (
+  <AnswerChip icon={<Plus className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Add option {p.label}
+  </AnswerChip>
+));
+const MoveCard = command(spec.MoveCard, (p) => (
+  <AnswerChip icon={<ArrowUpDown className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Move to the {p.to}
+  </AnswerChip>
+));
+const FocusCard = command(spec.FocusCard, (p) => (
+  <AnswerChip icon={<Eye className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Open
+  </AnswerChip>
+));
+const ShareCard = command(spec.ShareCard, (p) => (
+  <AnswerChip icon={<Send className={I} aria-hidden="true" />} cardId={p.cardId}>
+    Send to the chat
+  </AnswerChip>
+));
+const ShowView = command(spec.ShowView, (p) => (
+  <AnswerChip icon={<LayoutGrid className={I} aria-hidden="true" />} cardId="">
+    Show the {p.view}
+  </AnswerChip>
+));
+const SetCurrency = command(spec.SetCurrency, (p) => (
+  <AnswerChip icon={<Receipt className={I} aria-hidden="true" />} cardId="">
+    Currency: {p.code}
+  </AnswerChip>
+));
+const RenameGroup = command(spec.RenameGroup, (p) => (
+  <AnswerChip icon={<Pencil className={I} aria-hidden="true" />} cardId="">
+    Group name: {p.name}
+  </AnswerChip>
+));
+const SetLook = command(spec.SetLook, (p) => (
+  <AnswerChip icon={<Palette className={I} aria-hidden="true" />} cardId="">
+    New board look{p.bg ? `: ${p.bg}` : ""}
+  </AnswerChip>
+));
+const SetUpi = command(spec.SetUpi, (p) => (
+  <AnswerChip icon={<Hand className={I} aria-hidden="true" />} cardId="">
+    Save UPI ID {p.upi}
+  </AnswerChip>
+));
+
+const COMMANDS = [
+  PickSlots, NoSlots, Spin, Tick, Release, AddExpense, MarkCheckIn, OfferRide, JoinRide, LeaveRide,
+  CloseCard, Pin, RemoveCard, Recolor, Rename, AddOption, MoveCard, FocusCard, ShareCard, ShowView,
+  SetCurrency, RenameGroup, SetLook, SetUpi,
+];
+
 // ---------- the root ----------
 
 function Writing() {
@@ -461,6 +654,7 @@ export const rollcallLibrary = createLibrary({
     Plan, Poll, When, Wheel, WhosIn, Countdown, BringList, Todos, Itinerary, Stop, SplitCosts, Expense,
     ChipIn, Rides, Place, LinkCard, Note, Question, CheckIn, PhotoWall,
     Vote, Rsvp, Claim, AddItem, Reply, Ack, Pledge,
+    ...COMMANDS,
     ...REPLY_VIEWS,
   ],
 });

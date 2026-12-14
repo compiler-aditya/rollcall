@@ -100,13 +100,10 @@ describe("answering a card by saying it", () => {
 });
 
 describe("what is sent to the model", () => {
-  it("lists only open cards a person can answer, without anyone's answers", () => {
+  it("lists every card, open ones first, with closed ones marked and without anyone's answers", () => {
     const board = boardFor(g, now);
-    expect(board.map((c) => c.id)).not.toContain("c-movie");
-    // "when" and "split" are listed by title only, so a question about the board can point at them.
-    expect(
-      board.every((c) => ["poll", "bring", "todos", "rsvp", "question", "note", "chipin", "when", "split"].includes(c.kind)),
-    ).toBe(true);
+    expect(board.at(-1)).toMatchObject({ id: "c-movie", closed: true });
+    expect(board.filter((c) => c.closed).map((c) => c.id)).toEqual(["c-movie"]);
     expect(JSON.stringify(board)).not.toMatch(/votes|responses|pledges|seenBy|picks|expenses|cents/);
     expect(planRequestSchema.safeParse({ text: "hi", nowLocal: "Monday", utcOffset: "+05:30", members: ["Sam"], board }).success).toBe(true);
   });

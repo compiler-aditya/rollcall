@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import type { Group } from "../types";
+import type { Group, MemberId } from "../types";
 import { answersFromText, boardFor } from "./answers";
 import { planFromText } from "./rules";
 import { planToOpenUI, readPlan, unfence } from "../openui/codec";
@@ -54,12 +54,14 @@ export async function understand(
   text: string,
   group: Group,
   onProgress?: (progress: Progress) => void,
+  /** Who is speaking, so the model knows which items and seats are theirs. */
+  me?: MemberId,
 ): Promise<Understood> {
   const sentence = text.slice(0, 400);
   const date = new Date();
   const members = group.members.map((m) => m.short);
   try {
-    const board = boardFor(group, date.getTime());
+    const board = boardFor(group, date.getTime(), me);
     const body: PlanRequest = {
       text: sentence,
       members,

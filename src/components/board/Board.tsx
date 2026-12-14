@@ -282,7 +282,24 @@ export function Board() {
         </div>
       )}
 
-      <Composer onDraft={setDraft} onPosted={reveal} floating={view === "board"} />
+      <Composer
+        onDraft={setDraft}
+        onPosted={reveal}
+        onView={choose}
+        onOpen={(id) => {
+          // Close anything in the way, then open the card the way a tap on it would.
+          setShareId(null);
+          setStyleId(null);
+          setEditId(null);
+          open(id);
+        }}
+        onShare={(id) => {
+          setStyleId(null);
+          setEditId(null);
+          share(id);
+        }}
+        floating={view === "board"}
+      />
 
       {openCard && !editCard && !shareCard && !styleCard && (
         <CardDetailSheet
