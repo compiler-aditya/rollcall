@@ -21,7 +21,17 @@ export function boardFor(group: Group, now: number): BoardCard[] {
     else if (card.kind === "bring") out.push({ ...base, options: card.items.map((i) => ({ id: i.id, label: i.label, taken: Boolean(i.by) })) });
     else if (card.kind === "todos") {
       out.push({ ...base, options: card.items.filter((i) => !i.done).map((i) => ({ id: i.id, label: i.label, taken: Boolean(i.by) })) });
-    } else if (card.kind === "rsvp" || card.kind === "question" || card.kind === "note" || card.kind === "chipin") out.push(base);
+    } else if (
+      card.kind === "rsvp" ||
+      card.kind === "question" ||
+      card.kind === "note" ||
+      card.kind === "chipin" ||
+      // Listed so a question about the board ("who owes what?", "which day is winning?") can point at them.
+      card.kind === "when" ||
+      card.kind === "split"
+    ) {
+      out.push(base);
+    }
     if (out.length >= 24) break;
   }
   return out;

@@ -6,6 +6,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { KIND } from "../kinds";
 import { CARD_COLORS, KIND_COLOR } from "../look";
 import type { CardKind } from "../types";
+import { REPLY_VIEWS } from "./replies";
 import * as spec from "./spec";
 
 /**
@@ -434,13 +435,15 @@ const Plan = defineComponent({
     const streaming = useIsStreaming();
     const cards = Array.isArray(props.cards) ? props.cards : [];
     const answers = Array.isArray(props.answers) ? props.answers : [];
+    const reply = Array.isArray(props.reply) ? props.reply : [];
     return (
       <div className="space-y-2">
+        {reply.length > 0 && <div className="space-y-2">{renderNode(reply)}</div>}
         {props.name && (
           <p className="text-[11px] font-bold uppercase tracking-widest text-muted">{props.name}</p>
         )}
         {answers.length > 0 && <div className="flex flex-wrap gap-1.5">{renderNode(answers)}</div>}
-        {(cards.length > 0 || streaming) && (
+        {(cards.length > 0 || (streaming && reply.length === 0)) && (
           <div className="grid gap-2 sm:grid-cols-2">
             {renderNode(cards)}
             {streaming && <Writing />}
@@ -458,5 +461,6 @@ export const rollcallLibrary = createLibrary({
     Plan, Poll, When, Wheel, WhosIn, Countdown, BringList, Todos, Itinerary, Stop, SplitCosts, Expense,
     ChipIn, Rides, Place, LinkCard, Note, Question, CheckIn, PhotoWall,
     Vote, Rsvp, Claim, AddItem, Reply, Ack, Pledge,
+    ...REPLY_VIEWS,
   ],
 });

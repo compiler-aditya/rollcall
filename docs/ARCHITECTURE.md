@@ -14,7 +14,8 @@ Every planner speaks OpenUI Lang, and one pipeline draws it.
 3. **The browser** (`src/lib/planner/client.ts`) re-parses the half-received program on every chunk. `readPlan` returns the cards whose lines are complete and counts the ones still to come.
 4. **The Renderer** (`src/lib/openui/library.tsx`) draws those cards in Rollcall's own style while the stream is still open, and again in the preview before posting.
 5. **The rules planner** runs in the browser when there is no model. Its result is written out as OpenUI Lang (`planToOpenUI`), so steps 3 and 4 are the same for both.
-6. **Code decides what must be true.** A draft only holds words. `materialize.ts` gives cards their ids and members, and `answers.ts` checks every answer against the real board.
+6. **Questions get views, not prose.** "Who hasn't answered?" comes back as reply views (`Tally("c1")`, `WhoIsLeft(null)`) in the same program. The views in `src/lib/openui/replies.tsx` read names and numbers from the live group, and their buttons fire OpenUI actions that the composer checks and applies.
+7. **Code decides what must be true.** A draft only holds words. `materialize.ts` gives cards their ids and members, and `answers.ts` checks every answer against the real board.
 
 ## 1. Product workflow
 

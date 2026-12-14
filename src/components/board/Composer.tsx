@@ -1,11 +1,13 @@
 "use client";
 
-import { ArrowUp, AudioLines, LoaderCircle, Mic, Sparkles, Square } from "lucide-react";
+import { ArrowUp, AudioLines, LoaderCircle, Mic, Sparkles, Square, X } from "lucide-react";
 import { Renderer } from "@openuidev/react-lang";
 import { useCallback, useMemo, useState } from "react";
 import { BRAND } from "@/lib/brand";
 import { currencyOf } from "@/lib/money";
 import { BoardLookup, rollcallLibrary, type OpenCard } from "@/lib/openui/library";
+import { REPLY_ACTION } from "@/lib/openui/replies";
+import { cardMessage, groupNudge, withLink } from "@/lib/share";
 import { answersToActions, boardFor } from "@/lib/planner/answers";
 import { understand, type Progress } from "@/lib/planner/client";
 import { materialize } from "@/lib/planner/materialize";
@@ -18,6 +20,8 @@ function suggestions(code: string | undefined): string[] {
   const { symbol, quick } = currencyOf(code);
   return [
     "Plan dinner Saturday at 7, Thai or pizza",
+    "Who hasn't answered?",
+    "What needs me?",
     "Poll: pizza or tacos tonight?",
     "Who's in for hiking Sunday?",
     "Carpool to the lake on Saturday",
@@ -52,6 +56,57 @@ export function Composer({
   const [busy, setBusy] = useState(false);
   // What the planner has written so far, as OpenUI Lang. Drawn while it is still arriving.
   const [live, setLive] = useState<Progress | null>(null);
+  // A finished reply to a question about the board. It stays up, reading live data, until closed.
+  const [answer, setAnswer] = useState<{ program: string; provider?: string } | null>(null);
+
+  /**
+   * Buttons inside a reply fire OpenUI actions. Each one becomes the same
+   * board action a tap on the card itself would be, after checking the card
+   * and option still exist.
+   */
+  const onReplyAction = (event: { type: string; params?: Record<string, unknown> }) => {
+    const cardId = typeof event.params?.cardId === "string" ? event.params.cardId : null;
+    const card = cardId ? group.cards.find((c) => c.id === cardId) : undefined;
+    switch (event.type) {
+      case REPLY_ACTION.open:
+        if (card) {
+          setAnswer(null);
+          onPosted(card.id);
+        }
+        break;
+      case REPLY_ACTION.vote: {
+        const optionId = String(event.params?.optionId ?? "");
+        if (card?.kind === "poll" && card.options.some((o) => o.id === optionId)) {
+          dispatch({ type: "poll.vote", cardId: card.id, optionId });
+        }
+        break;
+      }
+      case REPLY_ACTION.rsvp: {
+        const value = event.params?.value;
+        if (card?.kind === "rsvp" && (value === "in" || value === "maybe" || value === "out")) {
+          dispatch({ type: "rsvp.set", cardId: card.id, value });
+        }
+        break;
+      }
+      case REPLY_ACTION.claim: {
+        const itemId = String(event.params?.itemId ?? "");
+        if (card?.kind === "bring" && card.items.some((i) => i.id === itemId && !i.by)) {
+          dispatch({ type: "bring.claim", cardId: card.id, itemId });
+        } else if (card?.kind === "todos" && card.items.some((i) => i.id === itemId && !i.by)) {
+          dispatch({ type: "todos.claim", cardId: card.id, itemId });
+        }
+        break;
+      }
+      case REPLY_ACTION.nudge: {
+        const message = card ? cardMessage(card, group, me, Date.now()) : groupNudge(group, me, Date.now());
+        void navigator.clipboard
+          ?.writeText(withLink(message, window.location.href))
+          .then(() => toast("Nudge copied. Paste it in the group chat."))
+          .catch(() => toast("Couldn't copy. Use Send to the chat on the card instead."));
+        break;
+      }
+    }
+  };
 
   // Lets an answer chip ("Vote: Tacos") name the open card it is about.
   const lookup = useMemo(() => {
@@ -67,6 +122,7 @@ export function Composer({
    * nobody at the keyboard to press Post. Either way there is an Undo.
    */
   const handle = async (sentence: string, spoken: boolean): Promise<string> => {
+    setAnswer(null);
     const result = await understand(sentence, group, setLive);
     setLive(null);
     const done = answersToActions(group, me, result.answers, newId);
@@ -95,6 +151,13 @@ export function Composer({
         });
         return sentences(said);
       }
+    }
+
+    if (result.reply.length > 0) {
+      // A question about the board: the answer is drawn above the bar, from live data.
+      setAnswer({ program: result.program, provider: result.provider });
+      said.push("Here's what the board says");
+      return sentences(said);
     }
 
     if (said.length === 0) {
@@ -174,6 +237,41 @@ export function Composer({
             </p>
             <BoardLookup value={lookup}>
               <Renderer library={rollcallLibrary} response={live.program} isStreaming />
+            </BoardLookup>
+          </div>
+        ) : answer ? (
+          <div
+            className="animate-land mb-2 max-h-[58vh] overflow-y-auto rounded-2xl border-[1.5px] border-ink bg-cream p-3 shadow-hard"
+            role="region"
+            aria-label="Answer from the board"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-muted">
+                From the live board
+                <span className="ml-1.5 rounded-full border border-ink/30 bg-white px-1.5 py-0.5 normal-case tracking-normal">
+                  {answer.provider === "nebius"
+                    ? "Nebius · OpenUI Lang"
+                    : answer.provider === "gateway"
+                      ? "OpenUI Gateway · OpenUI Lang"
+                      : "OpenUI Lang"}
+                </span>
+              </p>
+              <button
+                type="button"
+                onClick={() => setAnswer(null)}
+                aria-label="Close the answer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-ink/[0.06]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <BoardLookup value={lookup}>
+              <Renderer
+                library={rollcallLibrary}
+                response={answer.program}
+                isStreaming={false}
+                onAction={(event) => onReplyAction(event as { type: string; params?: Record<string, unknown> })}
+              />
             </BoardLookup>
           </div>
         ) : (

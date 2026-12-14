@@ -115,6 +115,25 @@ export const answerSchema = z.discriminatedUnion("do", [
 
 export type Answer = z.infer<typeof answerSchema>;
 
+/**
+ * One block of a reply to a question about the board ("who hasn't answered?").
+ * A block only names a view and, at most, which card or plan it is about.
+ * Every name, count and amount on screen is read from the live board by the
+ * view itself, so a reply can never show a number the model made up.
+ */
+export const replySchema = z.discriminatedUnion("view", [
+  z.object({ view: z.literal("say"), text: z.string().min(1).max(200) }),
+  z.object({ view: z.literal("who_is_left"), cardId: z.string().nullable() }),
+  z.object({ view: z.literal("tally"), cardId: z.string() }),
+  z.object({ view: z.literal("headcount"), cardId: z.string() }),
+  z.object({ view: z.literal("settle"), cardId: z.string().nullable() }),
+  z.object({ view: z.literal("unclaimed"), cardId: z.string() }),
+  z.object({ view: z.literal("agenda"), plan: z.string().nullable() }),
+  z.object({ view: z.literal("needs_me") }),
+]);
+
+export type ReplyBlock = z.infer<typeof replySchema>;
+
 /** What the model returns: new cards, answers on existing cards, or both. */
 export const assistSchema = z.object({
   plan: z.string().nullable().describe("Short name shared by new cards for the same event. Null for a single card or none."),
@@ -144,6 +163,8 @@ export const planRequestSchema = z.object({
   currency: z.string().max(3).optional(),
   /** The open cards the speaker could be answering. Left out when there are none. */
   board: z.array(boardCardSchema).max(24).optional(),
+  /** Names of the plans on the board, e.g. "Lake trip", so a question can be about one. */
+  plans: z.array(z.string().max(40)).max(12).optional(),
 });
 
 export type PlanRequest = z.infer<typeof planRequestSchema>;

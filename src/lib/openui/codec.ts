@@ -1,4 +1,12 @@
-import { answerSchema, draftSchema, type Answer, type Draft, type PlanDraft } from "../planner/schema";
+import {
+  answerSchema,
+  draftSchema,
+  replySchema,
+  type Answer,
+  type Draft,
+  type PlanDraft,
+  type ReplyBlock,
+} from "../planner/schema";
 import { createPlanParser } from "./spec";
 
 /**
@@ -173,9 +181,47 @@ function toAnswer(el: Element): Answer | null {
   return checked.success && cardId ? checked.data : null;
 }
 
+function toReply(el: Element): ReplyBlock | null {
+  const p = el.props;
+  const cardId = textOrNull(p.cardId, 60);
+  let candidate: unknown;
+  switch (el.typeName) {
+    case "Say":
+      candidate = { view: "say", text: text(p.text, 200) };
+      break;
+    case "WhoIsLeft":
+      candidate = { view: "who_is_left", cardId };
+      break;
+    case "Tally":
+      candidate = { view: "tally", cardId };
+      break;
+    case "Headcount":
+      candidate = { view: "headcount", cardId };
+      break;
+    case "Settle":
+      candidate = { view: "settle", cardId };
+      break;
+    case "Unclaimed":
+      candidate = { view: "unclaimed", cardId };
+      break;
+    case "Agenda":
+      candidate = { view: "agenda", plan: textOrNull(p.plan, 40) };
+      break;
+    case "NeedsMe":
+      candidate = { view: "needs_me" };
+      break;
+    default:
+      return null;
+  }
+  const checked = replySchema.safeParse(candidate);
+  return checked.success ? checked.data : null;
+}
+
 export interface ReadPlan {
   plan: PlanDraft;
   answers: Answer[];
+  /** Views that answer a question about the board. Empty when the speaker was not asking. */
+  reply: ReplyBlock[];
   /** Cards the first line promised that have not arrived yet (only while streaming). */
   pending: number;
   /** Cards or answers that arrived but did not hold up, and were left out. */
@@ -184,7 +230,7 @@ export interface ReadPlan {
   ok: boolean;
 }
 
-const EMPTY: ReadPlan = { plan: { plan: null, cards: [] }, answers: [], pending: 0, dropped: 0, ok: false };
+const EMPTY: ReadPlan = { plan: { plan: null, cards: [] }, answers: [], reply: [], pending: 0, dropped: 0, ok: false };
 
 /** Strip a markdown fence if a model wrapped its answer in one. */
 export function unfence(raw: string): string {
@@ -225,9 +271,17 @@ export function readPlan(program: string): ReadPlan {
     else dropped += 1;
   }
 
+  const reply: ReplyBlock[] = [];
+  for (const el of Array.isArray(root.props.reply) ? root.props.reply.filter(isElement) : []) {
+    const block = toReply(el);
+    if (block) reply.push(block);
+    else dropped += 1;
+  }
+
   return {
     plan: { plan: textOrNull(root.props.name, 40), cards: cards.slice(0, 6) },
     answers: answers.slice(0, 8),
+    reply: reply.slice(0, 5),
     pending: (result.meta?.unresolved ?? []).length,
     dropped,
     ok: true,
@@ -303,17 +357,45 @@ function answerToOpenUI(a: Answer): string {
   }
 }
 
+function replyToOpenUI(r: ReplyBlock): string {
+  switch (r.view) {
+    case "say":
+      return `Say(${q(r.text)})`;
+    case "who_is_left":
+      return `WhoIsLeft(${qn(r.cardId)})`;
+    case "tally":
+      return `Tally(${q(r.cardId)})`;
+    case "headcount":
+      return `Headcount(${q(r.cardId)})`;
+    case "settle":
+      return `Settle(${qn(r.cardId)})`;
+    case "unclaimed":
+      return `Unclaimed(${q(r.cardId)})`;
+    case "agenda":
+      return `Agenda(${qn(r.plan)})`;
+    case "needs_me":
+      return "NeedsMe()";
+  }
+}
+
 /**
  * Write a plan as an OpenUI Lang program: the layout line first, then one
  * statement per card, the same shape the model is asked to produce.
  */
-export function planToOpenUI(plan: PlanDraft, answers: Answer[] = []): string {
+export function planToOpenUI(plan: PlanDraft, answers: Answer[] = [], reply: ReplyBlock[] = []): string {
   const cardNames = plan.cards.map((_, i) => `card${i + 1}`);
   const answerNames = answers.map((_, i) => `answer${i + 1}`);
+  const replyNames = reply.map((_, i) => `view${i + 1}`);
+  const rest = reply.length
+    ? `, [${answerNames.join(", ")}], [${replyNames.join(", ")}]`
+    : answers.length
+      ? `, [${answerNames.join(", ")}]`
+      : "";
   const lines = [
-    `root = Plan(${qn(plan.plan)}, [${cardNames.join(", ")}]${answers.length ? `, [${answerNames.join(", ")}]` : ""})`,
+    `root = Plan(${qn(plan.plan)}, [${cardNames.join(", ")}]${rest})`,
     ...plan.cards.map((card, i) => `${cardNames[i]} = ${draftToOpenUI(card)}`),
     ...answers.map((answer, i) => `${answerNames[i]} = ${answerToOpenUI(answer)}`),
+    ...reply.map((block, i) => `${replyNames[i]} = ${replyToOpenUI(block)}`),
   ];
   return lines.join("\n");
 }

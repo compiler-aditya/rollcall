@@ -32,6 +32,23 @@ clock = Countdown("Saturday dinner", "2026-12-19T19:00:00+05:30", null)
 
 Press **View OpenUI Lang** in the preview to see the exact program behind the cards.
 
+## Ask the board
+
+The same bar answers questions about what is already there: "Who hasn't answered?", "What's winning for dinner?", "Who owes what?", "What needs me?".
+
+The model replies in OpenUI Lang with **views**, not words:
+
+```
+root = Plan(null, [], [], [lead, votes, money])
+lead = Say("Here is where the vote and the money stand.")
+votes = Tally("c1")
+money = Settle("c7")
+```
+
+A view only names a card. Every name, count and amount on screen is read from the live board by the view itself, so a reply cannot show a number the model made up, and it keeps updating while it is open. The views are `Say`, `WhoIsLeft`, `Tally`, `Headcount`, `Settle`, `Unclaimed`, `Agenda` and `NeedsMe` (`src/lib/openui/replies.tsx`).
+
+Replies are interactive. Buttons fire OpenUI actions (`useTriggerAction`), which the composer turns into ordinary board actions after checking them: vote from the tally, answer from the headcount, take an unclaimed item, copy a nudge for the chat, or jump to the card. With no key, a built-in matcher handles the common questions through the same pipeline.
+
 ## What works today
 
 - **No landing page.** Opening the site puts you straight on a working board.

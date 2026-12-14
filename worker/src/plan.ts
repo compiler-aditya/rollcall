@@ -133,7 +133,7 @@ export async function plan(request: Request, env: PlannerEnv, headers: HeadersIn
       headers: { ...JSON_HEADERS, ...headers },
     });
   }
-  const { text: sentence, members, nowLocal, utcOffset, board, currency } = parsed.data;
+  const { text: sentence, members, nowLocal, utcOffset, board, currency, plans } = parsed.data;
 
   const chain = providers(env);
   if (chain.length === 0) return rules(headers);
@@ -147,6 +147,7 @@ export async function plan(request: Request, env: PlannerEnv, headers: HeadersIn
         `Group members (first names): ${members.join(", ") || "unknown"}.`,
         `Money: every amount is a plain number in ${currency ?? "USD"}.`,
         `Open cards: ${board?.length ? JSON.stringify(board) : "none"}`,
+        `Plans on the board: ${plans?.length ? JSON.stringify(plans) : "none"}`,
         `Sentence: """${sentence}"""`,
       ].join("\n"),
     },
