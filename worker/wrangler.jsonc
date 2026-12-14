@@ -22,8 +22,10 @@
   },
   "ratelimits": [
     // Per address, per minute, per Cloudflare location (approximate).
-    { "name": "CREATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "PLAN_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
+    // Namespace ids are per account: 1101/1102 keep Rollcall's counters apart
+    // from Muster's (1001/1002) when both run on the same account.
+    { "name": "CREATE_LIMIT", "namespace_id": "1101", "simple": { "limit": 10, "period": 60 } },
+    { "name": "PLAN_LIMIT", "namespace_id": "1102", "simple": { "limit": 20, "period": 60 } }
   ]
   // ALLOWED_ORIGINS is for local development only (see .dev.vars.example).
   // The deployed app serves its own pages, which are always allowed.

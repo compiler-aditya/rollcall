@@ -6,6 +6,8 @@ Say what your group needs in one sentence. Rollcall answers with the cards thems
 
 > "Plan dinner Saturday at 7, Thai or pizza" becomes four cards you can tap, not a paragraph to read.
 
+**Try it:** https://rollcall.aditya3dev.workers.dev
+
 Built for **Burn The Chat**, the OpenUI Buildathon (Application track). Rollcall is the OpenUI rebuild of [Muster](https://github.com/compiler-aditya/muster): the same board, with the planner rewritten so the model answers in **OpenUI Lang** and inference runs on **Nebius Token Factory**.
 
 ## How OpenUI and Nebius are used
@@ -111,7 +113,7 @@ npx wrangler login
 npm run deploy
 ```
 
-The app is one Worker named `rollcall`, separate from the original Muster deployment. It needs no settings to run.
+The app is one Worker named `rollcall`, separate from the original Muster deployment, with its own rate-limit counters. It needs no settings to run. It is live at https://rollcall.aditya3dev.workers.dev, with the planner on Nebius Token Factory.
 
 The very first deploy on a Cloudflare account has to be run by a person in a terminal, because Wrangler asks for the account's workers.dev name. Do not deploy through the dashboard's "import a repository" screen: the Wrangler configuration is in `worker/`, not at the top of the repository.
 
